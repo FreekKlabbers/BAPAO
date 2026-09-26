@@ -16,7 +16,7 @@ Using experimental growth profiles, BAPAO can estimate:
 The package combines a fast analytical double-exponential fit with Bayesian Markov Chain Monte Carlo (MCMC) inference to obtain parameter estimates together with calibrated uncertainty intervals.
 
 <!-- <p align="center">
-  <img src="https://github.com/Frakert/BAPAO/blob/main/assets/BAPAO%20Logo.png" width="600" alt="BAPAO Logo">
+  <img src="https://github.com/FreekKlabbers/BAPAO/blob/main/assets/BAPAO%20Logo.png" width="600" alt="BAPAO Logo">
 </p> -->
 
 ---
@@ -38,7 +38,7 @@ The package combines a fast analytical double-exponential fit with Bayesian Mark
 Clone the repository and create the Conda environment:
 
 ```bash
-git clone https://github.com/Frakert/BAPAO.git
+git clone https://github.com/FreekKlabbers/BAPAO.git
 cd BAPAO
 conda env create -f environment.yml
 conda activate bapao
