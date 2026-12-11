@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Bayesian inference for parameterized ALD with modular MCMC and surrogate models"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.9,<3.13"
+requires-python = ">=3.11,<3.13"
 
 classifiers = [
     "License :: OSI Approved :: MIT License",
@@ -72,7 +72,7 @@ dependencies = [
 ]
 
 [tool.ruff]
-target-version = "py39"
+target-version = "py311"
 line-length = 100
 exclude = ["*.ipynb"]
 

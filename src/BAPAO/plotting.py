@@ -18,15 +18,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-import matplotlib.gridspec as gridspec
-
 # Use a headless-safe backend so plotting works in tests and batch environments.
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib import gridspec
 from scipy.stats import gaussian_kde
 
-from BAPAO.likelihoods import ProfileObservation, coerce_likelihood_term
 from BAPAO.fitter import FitModule
+from BAPAO.likelihoods import ProfileObservation, coerce_likelihood_term
 
 
 def _finish_figure(fig, *, save_path=None, show_plot=True):
@@ -162,6 +161,7 @@ def plot_pairwise_posteriors(
             save_path=save_path,
             show_plot=show_plot,
         )
+
 
 def plot_double_exponential_fit(
     xi_obs,

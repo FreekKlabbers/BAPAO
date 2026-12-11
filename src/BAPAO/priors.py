@@ -48,11 +48,6 @@ class PriorTerm(Protocol):
     def summary(self) -> dict[str, object]: ...
 
 
-# ---------------------------------------------------------------------------
-# Uniform prior
-# ---------------------------------------------------------------------------
-
-
 @dataclass
 class UniformPrior:
     """Flat prior.
@@ -75,10 +70,6 @@ class UniformPrior:
             "kind": "uniform",
         }
 
-
-# ---------------------------------------------------------------------------
-# Gaussian prior
-# ---------------------------------------------------------------------------
 
 @dataclass
 class GaussianPrior:
@@ -146,9 +137,6 @@ class GaussianPrior:
             "sigmas": self.sigmas,
         }
 
-# ---------------------------------------------------------------------------
-# Double exponential prior
-# --------------------------------------------------------------------------
 
 @dataclass
 class DoubleExpPrior:
@@ -209,11 +197,6 @@ class DoubleExpPrior:
             "D": self._D(),
             "sigma_D": self.sigma_D,
         }
-
-
-# ---------------------------------------------------------------------------
-# Helper
-# ---------------------------------------------------------------------------
 
 
 def coerce_prior_term(prior) -> PriorTerm:

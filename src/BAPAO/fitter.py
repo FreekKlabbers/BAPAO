@@ -12,6 +12,7 @@ popt, results = fit_profile(
         ald_type = ALDType.THERMAL)
 
 """
+
 from enum import Enum
 
 import numpy as np
@@ -55,12 +56,12 @@ class FitModule:
     AR = 1000
 
     @staticmethod
-    def double_exponential(x:float|np.ndarray, A:float, B:float) -> float|np.ndarray:
+    def double_exponential(x: float | np.ndarray, A: float, B: float) -> float | np.ndarray:
         """Original formulation: sensitive to A exploding."""
         return 1 - np.exp(-A * np.exp(-B * x))
 
     @staticmethod
-    def double_exponential_stable(x:float|np.ndarray, x50:float, B:float):
+    def double_exponential_stable(x: float | np.ndarray, x50: float, B: float):
         """
         Stable formulation fitting the front position (x50) directly.
         Derived from: A = ln(2) * exp(B * x50)

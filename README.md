@@ -4,7 +4,7 @@
 
 BAPAO implements the physics-informed Bayesian inference framework presented in:
 
-> **Physics-Informed Bayesian Estimation of Physical Parameters for Atomic Layer Deposition**
+> Physics-Informed Bayesian Inference for Conformality Studies of Atomic Layer Deposition
 
 Using experimental growth profiles, BAPAO can estimate:
 
@@ -27,7 +27,8 @@ The package combines a fast analytical double-exponential fit with Bayesian Mark
 * Physics-informed MCMC sampling
 * Double-exponential fitting of LHAR saturation profiles
 * Simultaneous fitting of multiple experimental observations
-* Support for thermal ALD and PEALD
+* Support for thermal ALD and Plasma-Enhanced ALD
+* Support for non-ideal ALD; CVD-like growth and desorption
 * Uncertainty quantification through posterior distributions
 * Extensible framework for additional ALD process models
 
@@ -40,11 +41,10 @@ Clone the repository and create the Conda environment:
 ```bash
 git clone https://github.com/FreekKlabbers/BAPAO.git
 cd BAPAO
-conda env create -f environment.yml
-conda activate bapao
+uv sync
 ```
 
-This installs all required dependencies and sets up a dedicated Conda environment.
+This installs all required dependencies and sets up a dedicated uv virtual environment.
 
 ---
 
