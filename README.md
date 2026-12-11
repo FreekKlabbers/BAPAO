@@ -36,7 +36,7 @@ The package combines a fast analytical double-exponential fit with Bayesian Mark
 
 ## Installation
 
-Clone the repository and create the Conda environment:
+BAPAO uses [uv](https://docs.astral.sh/uv/) and needs Python 3.11 or 3.12 (uv installs a suitable Python if you don't have one). Clone the repository and create the environment:
 
 ```bash
 git clone https://github.com/FreekKlabbers/BAPAO.git
@@ -44,7 +44,22 @@ cd BAPAO
 uv sync
 ```
 
-This installs all required dependencies and sets up a dedicated uv virtual environment.
+This creates a `.venv` with BAPAO installed in editable mode, all dependencies pinned in `uv.lock`, and `ipykernel` so the example notebooks run (select the `.venv` kernel).
+
+### Dependencies
+
+* `numpy`, `scipy`: numerics and the finite-difference physics solver
+* `emcee` (with `tqdm` for progress bars): ensemble MCMC sampling
+* `tensorflow`, `keras`, `h5py`: loading and evaluating the bundled surrogate networks (`tensorflow-intel` on Windows)
+* `matplotlib`: plotting
+
+### Running the tests
+
+```bash
+uv run python -m unittest discover -s tests -v
+```
+
+The same tests run on GitHub Actions for every push and pull request (Linux, Windows and macOS).
 
 ---
 
@@ -97,4 +112,4 @@ please open an issue or submit a pull request.
 
 ## License
 
-See the `LICENSE` file for licensing information.
+See the `LICENSE.txt` file for licensing information.

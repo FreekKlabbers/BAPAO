@@ -221,4 +221,5 @@ __marimo__/
 data/
 examples/example_output/
 .vscode/
-.github/
+
+CLAUDE.md
