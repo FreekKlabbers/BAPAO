@@ -223,3 +223,4 @@ examples/example_output/
 .vscode/
 
 CLAUDE.md
+src/BAPAO/_version.py
