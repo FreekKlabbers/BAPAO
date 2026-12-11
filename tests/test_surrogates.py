@@ -10,6 +10,9 @@ from BAPAO.surrogates import SurrogateModel, _to_numpy
 
 # column weights for the fake model; powers of ten make each input column recoverable by eye
 FAKE_COLUMN_WEIGHTS = (1.0, 10.0, 100.0, 1000.0, 10000.0, 100000.0)
+# surrogate inputs are float32 (eps ~1.2e-7) and numpy's simd log10 can differ by 1 ulp
+# between cpus, so the default rtol of 1e-7 is too strict
+FLOAT32_RTOL = 1e-6
 
 
 class FakeTensor:
@@ -146,30 +149,32 @@ class TestSurrogateInputMatrix(unittest.TestCase):
         inputs = model.last_inputs
         self.assertEqual(inputs.shape, (3, 3))
         self.assertEqual(inputs.dtype, np.float32)
-        np.testing.assert_allclose(inputs[:, 0], [0.0, 0.5, 1.0])
-        np.testing.assert_allclose(inputs[:, 1], 2.0)
-        np.testing.assert_allclose(inputs[:, 2], 0.01)
+        np.testing.assert_allclose(inputs[:, 0], [0.0, 0.5, 1.0], rtol=FLOAT32_RTOL)
+        np.testing.assert_allclose(inputs[:, 1], 2.0, rtol=FLOAT32_RTOL)
+        np.testing.assert_allclose(inputs[:, 2], 0.01, rtol=FLOAT32_RTOL)
 
     def test_full_parameter_column_order(self):
         """All five parameters appear as [xi, log10(k), s0, r, d0, s_CVD]."""
         model = FakeModel()
         surrogate = SurrogateModel(model, ["s0", "k", "r", "d0", "s_CVD"])
         surrogate.evaluate([0.25], s_CVD=5.0, d0=4.0, r=3.0, k=10.0, s0=2.0)
-        np.testing.assert_allclose(model.last_inputs, [[0.25, 1.0, 2.0, 3.0, 4.0, 5.0]])
+        np.testing.assert_allclose(
+            model.last_inputs, [[0.25, 1.0, 2.0, 3.0, 4.0, 5.0]], rtol=FLOAT32_RTOL
+        )
 
     def test_custom_model_columns_select_and_order(self):
         """Explicit model_columns decide which columns follow xi, and in which order."""
         model = FakeModel()
         surrogate = SurrogateModel(model, ["s0", "k", "d0"], model_columns=["d0", "s0", "k"])
         surrogate.evaluate([0.5], s0=2.0, k=1000.0, d0=7.0)
-        np.testing.assert_allclose(model.last_inputs, [[0.5, 7.0, 2.0, 3.0]])
+        np.testing.assert_allclose(model.last_inputs, [[0.5, 7.0, 2.0, 3.0]], rtol=FLOAT32_RTOL)
 
     def test_params_outside_model_columns_ignored(self):
         """Parameters not listed in model_columns do not reach the network."""
         model = FakeModel()
         surrogate = SurrogateModel(model, ["s0", "k"])
         surrogate.evaluate([0.5], s0=2.0, k=1.0, r=9.0, d0=8.0)
-        np.testing.assert_allclose(model.last_inputs, [[0.5, 0.0, 2.0]])
+        np.testing.assert_allclose(model.last_inputs, [[0.5, 0.0, 2.0]], rtol=FLOAT32_RTOL)
 
     def test_k_log10_transform(self):
         """k is passed as log10(k) for every walker."""
@@ -200,9 +205,9 @@ class TestSurrogateInputMatrix(unittest.TestCase):
 
         inputs = model.last_inputs
         self.assertEqual(inputs.shape, (6, 3))
-        np.testing.assert_allclose(inputs[:, 0], [0.0, 0.5, 1.0] * 2)
-        np.testing.assert_allclose(inputs[:, 1], [1.0, 1.0, 1.0, 2.0, 2.0, 2.0])
-        np.testing.assert_allclose(inputs[:, 2], [0.1, 0.1, 0.1, 0.2, 0.2, 0.2])
+        np.testing.assert_allclose(inputs[:, 0], [0.0, 0.5, 1.0] * 2, rtol=FLOAT32_RTOL)
+        np.testing.assert_allclose(inputs[:, 1], [1.0, 1.0, 1.0, 2.0, 2.0, 2.0], rtol=FLOAT32_RTOL)
+        np.testing.assert_allclose(inputs[:, 2], [0.1, 0.1, 0.1, 0.2, 0.2, 0.2], rtol=FLOAT32_RTOL)
 
     def test_scalar_broadcast_against_walker_array(self):
         """A scalar parameter is repeated to match another parameter's walker count."""
@@ -212,15 +217,15 @@ class TestSurrogateInputMatrix(unittest.TestCase):
 
         inputs = model.last_inputs
         self.assertEqual(inputs.shape, (6, 3))
-        np.testing.assert_allclose(inputs[:, 2], 0.3)
-        np.testing.assert_allclose(inputs[:, 1], [0.0, 0.0, 1.0, 1.0, 2.0, 2.0])
+        np.testing.assert_allclose(inputs[:, 2], 0.3, rtol=FLOAT32_RTOL)
+        np.testing.assert_allclose(inputs[:, 1], [0.0, 0.0, 1.0, 1.0, 2.0, 2.0], rtol=FLOAT32_RTOL)
 
     def test_length_one_array_broadcast(self):
         """A length-1 array broadcasts like a scalar."""
         model = FakeModel()
         surrogate = SurrogateModel(model, ["s0", "k"])
         surrogate.evaluate([0.5], s0=np.array([0.3]), k=[1.0, 10.0])
-        np.testing.assert_allclose(model.last_inputs[:, 2], [0.3, 0.3])
+        np.testing.assert_allclose(model.last_inputs[:, 2], [0.3, 0.3], rtol=FLOAT32_RTOL)
 
     def test_model_called_once_with_training_false(self):
         """The network is called once per evaluate() in inference mode."""

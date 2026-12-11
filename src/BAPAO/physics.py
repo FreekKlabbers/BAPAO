@@ -15,9 +15,8 @@ Key Classes:
 
 from __future__ import annotations
 
-import multiprocessing
 import os
-from typing import Any, Optional
+from typing import Optional
 
 import numpy as np
 from numpy.typing import NDArray
@@ -28,27 +27,6 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
-
-
-def transient_worker(job):
-    s0 = job.get("s0", 0.0)
-    s0_cvd = job.get("s0_CVD", 0.0)
-    r = job.get("r", 0.0)
-    d0 = job.get("d0", 0.0)
-    k = job.get("k", 100.0)
-    ar = job.get("AR", 1000)
-
-    sim = DoseBasedContinuumUnified(
-        sticking_prob=s0,
-        sticking_prob_cvd=s0_cvd,
-        recombination_prob=r,
-        desorption_prob=d0,
-        dim_dose=k,
-        AR=ar,
-    )
-
-    result = sim.solve_transient(target_dose=k)
-    return job, result
 
 
 class DoseBasedContinuumUnified:
@@ -221,9 +199,8 @@ class DoseBasedContinuumUnified:
         h_cvd = np.zeros(N)
         n = np.ones(N)
 
-        current_dose = 0.0
-
-        while current_dose < target_dose:
+        # fixed step count: accumulating dose_step in a float can overshoot by one step
+        for _ in range(num_time_steps):
             # Smooth free-site fraction (only ALD sites are "occupied")
             free_sites = 1.0 - theta_ald
 
@@ -242,8 +219,6 @@ class DoseBasedContinuumUnified:
             # keep both in the physically meaningful range.
             theta_ald = np.clip(theta_ald, 0.0, 1.0)
             h_cvd = np.clip(h_cvd, 0.0, np.inf)
-
-            current_dose += dose_step
 
         # Store results
         self.xi = xi
@@ -279,13 +254,6 @@ class DoseBasedContinuumUnified:
         if self.theta_total is None or self.xi is None:
             raise ValueError("No profile solved yet. Run solve_transient first.")
         return np.interp(query_points, self.xi, self.theta_total)
-
-    def run_transient_parallel(
-        self, settings_dict_list: list[dict[str, Any]], num_workers: int = 4
-    ):
-        with multiprocessing.Pool(num_workers) as pool:
-            results = list(pool.imap(transient_worker, settings_dict_list, chunksize=1))
-        return results
 
 
 class PhysicsModel:

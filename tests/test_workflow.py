@@ -102,8 +102,6 @@ class TestThermalExperimentalWorkflow(unittest.TestCase):
             single_profile_observation(cls.xi_obs, cls.theta_obs, OBSERVATION_NOISE)
         ]
 
-        # emcee draws its moves from the global numpy RNG, random_state only seeds the start
-        np.random.seed(RANDOM_STATE)
         with contextlib.redirect_stderr(io.StringIO()):
             cls.results = run_mcmc(
                 model=cls.model,
@@ -112,7 +110,7 @@ class TestThermalExperimentalWorkflow(unittest.TestCase):
                 nwalkers=NWALKERS,
                 nsteps=NSTEPS,
                 prior=cls.prior,
-                random_state=np.random.default_rng(RANDOM_STATE),
+                random_state=RANDOM_STATE,
             )
         cls.map_dict = {
             name: float(value)

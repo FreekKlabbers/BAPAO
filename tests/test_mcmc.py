@@ -186,21 +186,18 @@ def make_synthetic_profile(seed: int = RANDOM_STATE) -> tuple[np.ndarray, np.nda
     return xi, theta + rng.normal(0.0, NOISE_SIGMA, size=xi.size)
 
 
-def run_quietly(seed: int = RANDOM_STATE, global_seed: int | None = None, **kwargs: object):
-    """Run run_mcmc with seeded randomness and the tqdm progress bar suppressed.
+def run_quietly(random_state: int | np.random.Generator = RANDOM_STATE, **kwargs: object):
+    """Run run_mcmc with a fixed random_state and the tqdm progress bar suppressed.
 
     Args:
-        seed: Seed for the generator passed as random_state.
-        global_seed: Seed for the global numpy RNG used by emcee's moves; defaults to seed.
+        random_state: Seed or generator forwarded to run_mcmc.
         **kwargs: Forwarded to run_mcmc.
 
     Returns:
         The run_mcmc results dictionary.
     """
-    # emcee draws its moves from the global numpy RNG, random_state only seeds the start
-    np.random.seed(seed if global_seed is None else global_seed)
     with contextlib.redirect_stderr(io.StringIO()):
-        return run_mcmc(random_state=np.random.default_rng(seed), **kwargs)
+        return run_mcmc(random_state=random_state, **kwargs)
 
 
 def thermal_config(constraint: Callable[[dict[str, float]], bool] | None = None):
@@ -613,22 +610,24 @@ class TestRunMcmc(unittest.TestCase):
 
 
 class TestDeterminism(unittest.TestCase):
-    """Reproducibility of run_mcmc."""
+    """Reproducibility of run_mcmc from random_state alone."""
 
-    def run_short(self, seed: int, global_seed: int) -> dict[str, object]:
+    def run_short(
+        self, random_state: int | np.random.Generator, global_seed: int = 0
+    ) -> dict[str, object]:
         """Run a short chain on the synthetic profile.
 
         Args:
-            seed: Seed for the random_state generator.
-            global_seed: Seed for the global numpy RNG.
+            random_state: Seed or generator passed to run_mcmc.
+            global_seed: Seed for the global numpy RNG, which must not influence the chain.
 
         Returns:
             The run_mcmc results dictionary.
         """
         xi, theta_obs = make_synthetic_profile()
+        np.random.seed(global_seed)
         return run_quietly(
-            seed=seed,
-            global_seed=global_seed,
+            random_state=random_state,
             model=FakeThermalModel(),
             config=thermal_config(),
             xi_obs=xi,
@@ -638,20 +637,66 @@ class TestDeterminism(unittest.TestCase):
             nsteps=SMALL_NSTEPS,
         )
 
-    def test_identically_seeded_runs_match(self):
-        """Seeding both the global RNG and random_state gives bit-identical samples."""
-        first = self.run_short(RANDOM_STATE, RANDOM_STATE)
-        second = self.run_short(RANDOM_STATE, RANDOM_STATE)
+    def test_same_seed_gives_identical_chains(self):
+        """Equal integer seeds give bit-identical samples and log-probabilities."""
+        first = self.run_short(RANDOM_STATE)
+        second = self.run_short(RANDOM_STATE)
         np.testing.assert_array_equal(first["samples"], second["samples"])
         np.testing.assert_array_equal(first["logp"], second["logp"])
+        np.testing.assert_array_equal(first["sampler"].get_chain(), second["sampler"].get_chain())
 
-    # bug: emcee's moves use the global numpy RNG, so random_state alone does not fix the chain
-    @unittest.expectedFailure
-    def test_random_state_alone_is_reproducible(self):
-        """The same random_state yields the same samples regardless of the global RNG state."""
-        first = self.run_short(RANDOM_STATE, 1)
-        second = self.run_short(RANDOM_STATE, 2)
+    def test_global_rng_does_not_affect_chain(self):
+        """The global numpy seed is irrelevant once random_state is given."""
+        first = self.run_short(RANDOM_STATE, global_seed=1)
+        second = self.run_short(RANDOM_STATE, global_seed=2)
         np.testing.assert_array_equal(first["samples"], second["samples"])
+
+    def test_int_seed_matches_generator(self):
+        """An int seed behaves exactly like np.random.default_rng(seed)."""
+        from_int = self.run_short(RANDOM_STATE)
+        from_generator = self.run_short(np.random.default_rng(RANDOM_STATE))
+        np.testing.assert_array_equal(from_int["samples"], from_generator["samples"])
+
+    def test_different_seeds_give_different_chains(self):
+        """Different seeds explore differently, so random_state is really used."""
+        first = self.run_short(RANDOM_STATE)
+        second = self.run_short(RANDOM_STATE + 1)
+        self.assertFalse(np.array_equal(first["samples"], second["samples"]))
+
+    def test_emcee_moves_are_seeded(self):
+        """Same start but different seeds still diverge, so emcee's moves follow random_state."""
+        xi, theta_obs = make_synthetic_profile()
+        p0 = _build_initial_positions(
+            thermal_config(), SMALL_NWALKERS, random_state=np.random.default_rng(RANDOM_STATE)
+        )
+        common = {
+            "model": FakeThermalModel(),
+            "config": thermal_config(),
+            "xi_obs": xi,
+            "theta_obs": theta_obs,
+            "theta_sigma": NOISE_SIGMA,
+            "nwalkers": SMALL_NWALKERS,
+            "nsteps": SMALL_NSTEPS,
+            "init_theta_log": p0,
+        }
+        np.testing.assert_array_equal(
+            run_quietly(random_state=1, **common)["samples"],
+            run_quietly(random_state=1, **common)["samples"],
+        )
+        self.assertFalse(
+            np.array_equal(
+                run_quietly(random_state=1, **common)["samples"],
+                run_quietly(random_state=2, **common)["samples"],
+            )
+        )
+
+    def test_global_rng_state_untouched(self):
+        """A seeded run neither reads nor advances the global numpy RNG."""
+        np.random.seed(RANDOM_STATE)
+        expected_next = np.random.random()
+        np.random.seed(RANDOM_STATE)
+        self.run_short(RANDOM_STATE + 7, global_seed=RANDOM_STATE)
+        self.assertEqual(np.random.random(), expected_next)
 
 
 class TestSyntheticRecovery(unittest.TestCase):

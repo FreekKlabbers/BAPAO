@@ -16,7 +16,7 @@ import numpy as np
 from scipy.sparse.linalg import spsolve
 
 from BAPAO.fitter import FitModule
-from BAPAO.physics import DoseBasedContinuumUnified, PhysicsModel, transient_worker
+from BAPAO.physics import DoseBasedContinuumUnified, PhysicsModel
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RANDOM_STATE = 42
@@ -263,35 +263,11 @@ class TestSolverStepCount(unittest.TestCase):
         """A dose without accumulation error takes exactly ``num_time_steps`` steps."""
         self.assertEqual(self.count_steps(0.1, 200), 200)
 
-    # known bug: float accumulation in the `while current_dose < target_dose` loop adds a step
-    @unittest.expectedFailure
     def test_step_count_with_float_accumulation(self):
-        """``target_dose=3.3`` with 1000 steps must take 1000 steps, not 1001."""
-        self.assertEqual(self.count_steps(3.3, 1000), 1000)
-
-
-class TestTransientWorker(unittest.TestCase):
-    """Tests for the multiprocessing worker (called directly, without a pool)."""
-
-    @classmethod
-    def setUpClass(cls):
-        """Run the worker once on a plain thermal job."""
-        cls.job = {"s0": BASE_S0, "k": BASE_K, "AR": AR}
-        cls.returned_job, cls.result = transient_worker(cls.job)
-
-    def test_returns_job_and_profile(self):
-        """The worker echoes the job and returns a default-grid profile."""
-        self.assertIs(self.returned_job, self.job)
-        self.assertEqual(self.result["theta"].shape, (1000,))
-        self.assertAlmostEqual(self.result["theta"][0], 1.0, places=6)
-
-    # known bug: transient_worker reads "s0_CVD" while the package uses "s_CVD"
-    @unittest.expectedFailure
-    def test_s_cvd_job_key_is_used(self):
-        """A job with ``s_CVD > 0`` must add CVD thickness."""
-        _, result = transient_worker({**self.job, "s_CVD": 1e-5})
-        self.assertGreater(result["theta"][0], 1.0)
-        self.assertFalse(np.allclose(result["theta"], self.result["theta"]))
+        """Doses that used to overshoot by one step (float accumulation) take exactly N steps."""
+        for target_dose, num_time_steps in [(3.3, 1000), (0.01, 1000), (0.7, 300)]:
+            with self.subTest(target_dose=target_dose, num_time_steps=num_time_steps):
+                self.assertEqual(self.count_steps(target_dose, num_time_steps), num_time_steps)
 
 
 class TestPhysicsModel(unittest.TestCase):
