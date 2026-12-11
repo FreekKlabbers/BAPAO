@@ -1,4 +1,4 @@
-"""Unit tests for likelihood terms (``BAPAO.likelihoods``) and their presets (``BAPAO.presets``)."""
+"""Unit tests for ``BAPAO.likelihoods`` terms and the ``BAPAO.presets`` factories."""
 
 import unittest
 
@@ -35,8 +35,9 @@ THERMAL_BOUNDS = {"s0": (1e-5, 1e-1), "k": (1e-3, 1e2)}
 class FakeModel:
     """Deterministic stand-in for a surrogate with a known analytic prediction.
 
-    The prediction is ``exp(-xi * s0 / k)`` per walker. Like the real surrogates it returns a
-    1D array for a single walker and a 2D ``(n_walkers, n_xi)`` array otherwise.
+    The prediction is ``exp(-xi * s0 / k)`` per walker. Like the real surrogates it
+    returns a 1D array for a single walker and a 2D ``(n_walkers, n_xi)`` array
+    otherwise.
     """
 
     def __init__(self):
@@ -48,27 +49,30 @@ class FakeModel:
         """Compute the analytic prediction.
 
         Args:
-            xi: Depth grid, shape (n_xi,).
-            s0: Sticking probabilities, shape (n_walkers,).
-            k: Dose parameters, shape (n_walkers,).
+            xi (np.ndarray): Depth grid, shape (n_xi,).
+            s0 (np.ndarray): Sticking probabilities, shape (n_walkers,).
+            k (np.ndarray): Dose parameters, shape (n_walkers,).
 
         Returns:
-            Predictions of shape (n_walkers, n_xi).
+            np.ndarray: Predictions of shape (n_walkers, n_xi).
         """
         xi = np.asarray(xi, dtype=float)
         s0 = np.atleast_1d(np.asarray(s0, dtype=float))
         k = np.atleast_1d(np.asarray(k, dtype=float))
         return np.exp(-xi[None, :] * s0[:, None] / k[:, None])
 
-    def evaluate(self, xi: np.ndarray, **params: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def evaluate(
+        self, xi: np.ndarray, **params: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
         """Evaluate the model on a depth grid.
 
         Args:
-            xi: Depth grid.
-            **params: Parameter batch; must contain ``s0`` and ``k``.
+            xi (np.ndarray): Depth grid.
+            **params (np.ndarray): Parameter batch; must contain ``s0`` and ``k``.
 
         Returns:
-            Tuple of the depth grid and the prediction.
+            tuple[np.ndarray, np.ndarray]: The depth grid and the prediction, 1D for
+                a single walker and ``(n_walkers, n_xi)`` otherwise.
         """
         self.calls.append(np.asarray(xi, dtype=float))
         pred = self.predict(xi, params["s0"], params["k"])
@@ -77,16 +81,18 @@ class FakeModel:
         return np.asarray(xi, dtype=float), pred
 
 
-def gaussian_loglike(pred: np.ndarray, observed: np.ndarray, sigma: np.ndarray) -> np.ndarray:
+def gaussian_loglike(
+    pred: np.ndarray, observed: np.ndarray, sigma: float | np.ndarray
+) -> np.ndarray:
     """Reference Gaussian log-likelihood summed over observations.
 
     Args:
-        pred: Predictions, shape (n_walkers, n_obs).
-        observed: Observations, shape (n_obs,).
-        sigma: Noise standard deviation, scalar or shape (n_obs,).
+        pred (np.ndarray): Predictions, shape (n_walkers, n_obs).
+        observed (np.ndarray): Observations, shape (n_obs,).
+        sigma (np.ndarray): Noise standard deviation, scalar or shape (n_obs,).
 
     Returns:
-        Log-likelihood per walker.
+        np.ndarray: Log-likelihood per walker, shape (n_walkers,).
     """
     return norm.logpdf(observed[None, :], loc=pred, scale=sigma).sum(axis=1)
 
@@ -95,13 +101,16 @@ def make_params(n_walkers: int) -> dict[str, np.ndarray]:
     """Draw a reproducible parameter batch.
 
     Args:
-        n_walkers: Number of walkers.
+        n_walkers (int): Number of walkers.
 
     Returns:
-        Parameter batch with ``s0`` and ``k``.
+        dict[str, np.ndarray]: Parameter batch with ``s0`` and ``k``.
     """
     rng = np.random.default_rng(RANDOM_STATE)
-    return {"s0": rng.uniform(0.5, 5.0, n_walkers), "k": rng.uniform(0.5, 2.0, n_walkers)}
+    return {
+        "s0": rng.uniform(0.5, 5.0, n_walkers),
+        "k": rng.uniform(0.5, 2.0, n_walkers),
+    }
 
 
 class TestProfileObservation(unittest.TestCase):
@@ -176,16 +185,18 @@ class TestProfileObservation(unittest.TestCase):
         """A predictor callable is used instead of model.evaluate."""
         received: list[dict[str, np.ndarray]] = []
 
-        def predictor(model: object, params: dict[str, np.ndarray], xi: np.ndarray) -> np.ndarray:
+        def predictor(
+            model: object, params: dict[str, np.ndarray], xi: np.ndarray
+        ) -> np.ndarray:
             """Return a constant prediction and record the call.
 
             Args:
-                model: Model passed through by the likelihood.
-                params: Parameter batch.
-                xi: Depths to predict at.
+                model (object): Model passed through by the likelihood.
+                params (dict[str, np.ndarray]): Parameter batch.
+                xi (np.ndarray): Depths to predict at.
 
             Returns:
-                Constant 0.5 predictions of shape (n_walkers, n_xi).
+                np.ndarray: Constant 0.5 predictions of shape (n_walkers, n_xi).
             """
             received.append(params)
             return np.full((len(params["s0"]), xi.size), 0.5)
@@ -211,6 +222,34 @@ class TestProfileObservation(unittest.TestCase):
         pred = FakeModel.predict(FULL_XI, params["s0"], 3.0 * params["k"])
         np.testing.assert_allclose(result, gaussian_loglike(pred, self.theta, SIGMA))
         np.testing.assert_array_equal(params["k"], original_k)
+
+    def test_summary(self):
+        """The summary reports counts, censoring and transform information."""
+        obs = ProfileObservation(
+            STOPPED_XI,
+            STOPPED_THETA,
+            SIGMA,
+            transform=ScaleParameterTransform("k", 3.0),
+            name="tma",
+        )
+        summary = obs.summary()
+        self.assertEqual(summary["kind"], "profile")
+        self.assertEqual(summary["name"], "tma")
+        self.assertEqual(summary["num_observations"], STOPPED_XI.size)
+        self.assertEqual(summary["num_censored"], obs.num_censored)
+        self.assertGreater(summary["num_censored"], 0)
+        self.assertAlmostEqual(summary["max_measured_depth"], STOPPED_XI.max())
+        self.assertTrue(summary["has_transform"])
+        self.assertEqual(summary["transform"], "ScaleParameterTransform")
+        self.assertFalse(summary["uses_custom_predictor"])
+
+    def test_summary_defaults(self):
+        """A fully measured profile without name or transform reports defaults."""
+        summary = ProfileObservation(FULL_XI, self.theta, SIGMA).summary()
+        self.assertEqual(summary["name"], "profile")
+        self.assertEqual(summary["num_censored"], 0)
+        self.assertFalse(summary["has_transform"])
+        self.assertIsNone(summary["transform"])
 
 
 class TestProfileObservationCensoring(unittest.TestCase):
@@ -252,7 +291,9 @@ class TestProfileObservationCensoring(unittest.TestCase):
         """The number of censor points respects max_censor_points."""
         for limit in (1, 3, 15, 500):
             with self.subTest(limit=limit):
-                obs = ProfileObservation(STOPPED_XI, STOPPED_THETA, SIGMA, max_censor_points=limit)
+                obs = ProfileObservation(
+                    STOPPED_XI, STOPPED_THETA, SIGMA, max_censor_points=limit
+                )
                 tail = obs.full_xi[obs.full_xi > STOPPED_XI.max()]
                 self.assertEqual(obs.num_censored, min(limit, len(tail)))
 
@@ -270,18 +311,22 @@ class TestProfileObservationCensoring(unittest.TestCase):
         self.assertTrue(np.all(depths > 0.3))
 
     def test_duplicate_max_depth_with_high_repeat_is_not_censored(self):
-        """If any repeat at the deepest xi still shows coverage, the tail is not censored."""
+        """A repeat at the deepest xi that still shows coverage prevents censoring."""
         obs = ProfileObservation([0.0, 0.1, 0.3, 0.3], [1.0, 0.5, 0.0, 0.4], SIGMA)
         self.assertIsNone(obs._get_censor_depths())
 
     def test_censoring_term_matches_scipy(self):
-        """The censored log-likelihood adds norm.logcdf((censor_value - pred) / sigma[-1])."""
+        """Censoring adds ``norm.logcdf((censor_value - pred) / sigma[-1])``."""
         sigma = np.array([0.02, 0.03, 0.04, 0.07])
         censor_value = 0.01
         params = make_params(5)
         model = FakeModel()
         obs = ProfileObservation(
-            STOPPED_XI, STOPPED_THETA, sigma, censor_value=censor_value, max_censor_points=7
+            STOPPED_XI,
+            STOPPED_THETA,
+            sigma,
+            censor_value=censor_value,
+            max_censor_points=7,
         )
         result = obs.log_likelihood_vectorized(model, params)
 
@@ -293,7 +338,8 @@ class TestProfileObservationCensoring(unittest.TestCase):
         ).sum(axis=1)
 
         np.testing.assert_allclose(result, expected)
-        # the model is evaluated once on the measured depths and once on the censor depths
+        # the model is evaluated once on the measured depths and once on the censor
+        # depths
         self.assertEqual(len(model.calls), 2)
         np.testing.assert_array_equal(model.calls[1], depths)
 
@@ -302,11 +348,14 @@ class TestProfileObservationCensoring(unittest.TestCase):
         model = FakeModel()
         obs = ProfileObservation(STOPPED_XI, STOPPED_THETA, SIGMA)
         params = {"s0": np.array([20.0, 0.1]), "k": np.array([1.0, 1.0])}
-        # max_censor_points=0 leaves an empty censor grid, isolating the censoring contribution
-        uncensored = ProfileObservation(STOPPED_XI, STOPPED_THETA, SIGMA, max_censor_points=0)
-        diff = obs.log_likelihood_vectorized(model, params) - uncensored.log_likelihood_vectorized(
-            model, params
+        # max_censor_points=0 leaves an empty censor grid, isolating the censoring
+        # contribution
+        uncensored = ProfileObservation(
+            STOPPED_XI, STOPPED_THETA, SIGMA, max_censor_points=0
         )
+        diff = obs.log_likelihood_vectorized(
+            model, params
+        ) - uncensored.log_likelihood_vectorized(model, params)
         self.assertGreater(diff[0], diff[1])
         self.assertTrue(np.all(diff <= 0.0))
 
@@ -326,27 +375,31 @@ class TestProfileObservationCensoring(unittest.TestCase):
         np.testing.assert_allclose(result, expected)
 
     def test_custom_predictor_censoring_matches_default_path(self):
-        """A predictor equivalent to model.evaluate gives the same censored likelihood."""
+        """A predictor mirroring model.evaluate gives the same censored likelihood."""
         params = make_params(3)
 
         requested: list[np.ndarray] = []
 
-        def predictor(model: FakeModel, batch: dict[str, np.ndarray], xi: np.ndarray) -> np.ndarray:
+        def predictor(
+            model: FakeModel, batch: dict[str, np.ndarray], xi: np.ndarray
+        ) -> np.ndarray:
             """Mirror the default evaluate call and record the requested depths.
 
             Args:
-                model: Fake model.
-                batch: Parameter batch.
-                xi: Depths to predict at.
+                model (FakeModel): Fake model.
+                batch (dict[str, np.ndarray]): Parameter batch.
+                xi (np.ndarray): Depths to predict at.
 
             Returns:
-                Model prediction at xi.
+                np.ndarray: Model prediction at xi.
             """
             requested.append(np.asarray(xi))
             return model.evaluate(xi, **batch)[1]
 
         default = ProfileObservation(STOPPED_XI, STOPPED_THETA, SIGMA)
-        custom = ProfileObservation(STOPPED_XI, STOPPED_THETA, SIGMA, predictor=predictor)
+        custom = ProfileObservation(
+            STOPPED_XI, STOPPED_THETA, SIGMA, predictor=predictor
+        )
         np.testing.assert_allclose(
             custom.log_likelihood_vectorized(FakeModel(), params),
             default.log_likelihood_vectorized(FakeModel(), params),
@@ -359,20 +412,24 @@ class TestProfileObservationCensoring(unittest.TestCase):
     def test_prediction_with_wrong_shape_raises(self):
         """A prediction that fits neither the walkers nor the depths fails loudly."""
 
-        def predictor(model: object, batch: dict[str, np.ndarray], xi: np.ndarray) -> np.ndarray:
+        def predictor(
+            model: object, batch: dict[str, np.ndarray], xi: np.ndarray
+        ) -> np.ndarray:
             """Return one column too many.
 
             Args:
-                model: Unused model.
-                batch: Parameter batch.
-                xi: Depths to predict at.
+                model (object): Unused model.
+                batch (dict[str, np.ndarray]): Parameter batch.
+                xi (np.ndarray): Depths to predict at.
 
             Returns:
-                Zeros of shape (n_walkers, n_xi + 1).
+                np.ndarray: Zeros of shape (n_walkers, n_xi + 1).
             """
             return np.zeros((len(batch["s0"]), xi.size + 1))
 
-        obs = ProfileObservation(FULL_XI, np.zeros_like(FULL_XI), SIGMA, predictor=predictor)
+        obs = ProfileObservation(
+            FULL_XI, np.zeros_like(FULL_XI), SIGMA, predictor=predictor
+        )
         with self.assertRaisesRegex(ValueError, "Prediction has shape"):
             obs.log_likelihood_vectorized(None, make_params(3))
 
@@ -385,11 +442,11 @@ class TestGaussianObservation(unittest.TestCase):
         """Predict s0 * k per walker.
 
         Args:
-            model: Unused model.
-            params: Parameter batch.
+            model (object): Unused model.
+            params (dict[str, np.ndarray]): Parameter batch.
 
         Returns:
-            Predictions of shape (n_walkers,).
+            np.ndarray: Predictions of shape (n_walkers,).
         """
         return params["s0"] * params["k"]
 
@@ -398,18 +455,20 @@ class TestGaussianObservation(unittest.TestCase):
         """Predict s0 * k per walker as an explicit (n_walkers, 1) column.
 
         Args:
-            model: Unused model.
-            params: Parameter batch.
+            model (object): Unused model.
+            params (dict[str, np.ndarray]): Parameter batch.
 
         Returns:
-            Predictions of shape (n_walkers, 1).
+            np.ndarray: Predictions of shape (n_walkers, 1).
         """
         return (params["s0"] * params["k"])[:, None]
 
     def test_scalar_observation_with_column_prediction(self):
-        """A scalar observable with (n_walkers, 1) predictions gives one value per walker."""
+        """A scalar observable with (n_walkers, 1) predictions gives one per walker."""
         params = make_params(5)
-        obs = GaussianObservation(observed=2.0, sigma=0.3, predictor=self.column_predictor)
+        obs = GaussianObservation(
+            observed=2.0, sigma=0.3, predictor=self.column_predictor
+        )
         result = obs.log_likelihood_vectorized(None, params)
         expected = norm.logpdf(2.0, loc=params["s0"] * params["k"], scale=0.3)
         self.assertEqual(result.shape, (5,))
@@ -419,17 +478,23 @@ class TestGaussianObservation(unittest.TestCase):
     def test_scalar_observation_matches_scipy(self):
         """A scalar observable reproduces the normal log-density per walker."""
         params = make_params(5)
-        obs = GaussianObservation(observed=2.0, sigma=0.3, predictor=self.product_predictor)
+        obs = GaussianObservation(
+            observed=2.0, sigma=0.3, predictor=self.product_predictor
+        )
         result = obs.log_likelihood_vectorized(None, params)
         expected = norm.logpdf(2.0, loc=params["s0"] * params["k"], scale=0.3)
         self.assertEqual(result.shape, (5,))
         np.testing.assert_allclose(result, expected)
 
     def test_shared_prediction_is_broadcast_to_walkers(self):
-        """A prediction that ignores the parameters gives the same value for every walker."""
-        obs = GaussianObservation(observed=2.0, sigma=0.3, predictor=lambda model, params: 1.0)
+        """A parameter-independent prediction gives the same value for every walker."""
+        obs = GaussianObservation(
+            observed=2.0, sigma=0.3, predictor=lambda model, params: 1.0
+        )
         result = obs.log_likelihood_vectorized(None, make_params(4))
-        np.testing.assert_allclose(result, np.full(4, norm.logpdf(2.0, loc=1.0, scale=0.3)))
+        np.testing.assert_allclose(
+            result, np.full(4, norm.logpdf(2.0, loc=1.0, scale=0.3))
+        )
 
     def test_vector_observation_matches_scipy(self):
         """Multiple observables with per-entry sigma are summed."""
@@ -441,11 +506,11 @@ class TestGaussianObservation(unittest.TestCase):
             """Predict s0 * k * (1, 2, 3).
 
             Args:
-                model: Unused model.
-                batch: Parameter batch.
+                model (object): Unused model.
+                batch (dict[str, np.ndarray]): Parameter batch.
 
             Returns:
-                Predictions of shape (n_walkers, 3).
+                np.ndarray: Predictions of shape (n_walkers, 3).
             """
             return np.outer(batch["s0"] * batch["k"], [1.0, 2.0, 3.0])
 
@@ -464,16 +529,18 @@ class TestGaussianObservation(unittest.TestCase):
             """Record the model and return zeros.
 
             Args:
-                model: Model forwarded by the likelihood.
-                params: Parameter batch.
+                model (object): Model forwarded by the likelihood.
+                params (dict[str, np.ndarray]): Parameter batch.
 
             Returns:
-                Zero predictions per walker.
+                np.ndarray: Zero predictions per walker.
             """
             seen.append(model)
             return np.zeros(len(params["s0"]))
 
-        GaussianObservation(0.0, 1.0, predictor).log_likelihood_vectorized(sentinel, make_params(2))
+        GaussianObservation(0.0, 1.0, predictor).log_likelihood_vectorized(
+            sentinel, make_params(2)
+        )
         self.assertEqual(seen, [sentinel])
 
     def test_transform_is_applied(self):
@@ -590,11 +657,11 @@ class TestCoerceLikelihoodTerm(unittest.TestCase):
                 """Return zeros.
 
                 Args:
-                    model: Unused model.
-                    params: Parameter batch.
+                    model (object): Unused model.
+                    params (dict[str, np.ndarray]): Parameter batch.
 
                 Returns:
-                    Zeros per walker.
+                    np.ndarray: Zeros per walker.
                 """
                 return np.zeros(len(params["s0"]))
 
@@ -607,7 +674,9 @@ class TestPresetConfigs(unittest.TestCase):
 
     def test_make_config_without_constraint(self):
         """make_config returns a validated config without a constraint key."""
-        config = make_config(names=("s0", "k"), bounds=THERMAL_BOUNDS, fixed_params={"d0": 1e-3})
+        config = make_config(
+            names=("s0", "k"), bounds=THERMAL_BOUNDS, fixed_params={"d0": 1e-3}
+        )
         self.assertEqual(config["names"], ["s0", "k"])
         self.assertEqual(config["bounds"], THERMAL_BOUNDS)
         self.assertEqual(config["fixed_params"], {"d0": 1e-3})
@@ -669,15 +738,17 @@ class TestPresetObservations(unittest.TestCase):
             """Predict s0 per walker.
 
             Args:
-                model: Unused model.
-                params: Parameter batch.
+                model (object): Unused model.
+                params (dict[str, np.ndarray]): Parameter batch.
 
             Returns:
-                The s0 values.
+                np.ndarray: The s0 values.
             """
             return params["s0"]
 
-        obs = gaussian_observation(0.5, 0.05, predictor, transform=transform, name="gpc")
+        obs = gaussian_observation(
+            0.5, 0.05, predictor, transform=transform, name="gpc"
+        )
         self.assertIsInstance(obs, GaussianObservation)
         self.assertEqual(float(obs.observed), 0.5)
         self.assertEqual(float(obs.sigma), 0.05)
@@ -706,10 +777,12 @@ class TestPresetObservations(unittest.TestCase):
         pred1 = FakeModel.predict(FULL_XI, params["s0"], params["k"])
         pred2 = FakeModel.predict(FULL_XI, params["s0"], dose_ratio * params["k"])
         np.testing.assert_allclose(
-            first.log_likelihood_vectorized(model, params), gaussian_loglike(pred1, theta1, SIGMA)
+            first.log_likelihood_vectorized(model, params),
+            gaussian_loglike(pred1, theta1, SIGMA),
         )
         np.testing.assert_allclose(
-            second.log_likelihood_vectorized(model, params), gaussian_loglike(pred2, theta2, SIGMA)
+            second.log_likelihood_vectorized(model, params),
+            gaussian_loglike(pred2, theta2, SIGMA),
         )
 
     def test_paired_profiles_accept_separate_grids_and_sigmas(self):

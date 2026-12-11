@@ -1,7 +1,7 @@
 """Unit tests for the MCMC engine in BAPAO.mcmc.
 
-A cheap analytic double-exponential model stands in for the neural network surrogate, so these
-tests exercise the sampling machinery without evaluating TensorFlow models.
+A cheap analytic double-exponential model stands in for the neural network surrogate,
+so these tests exercise the sampling machinery without evaluating TensorFlow models.
 """
 
 import contextlib
@@ -23,6 +23,7 @@ from BAPAO.mcmc import (
     run_mcmc,
     unpack_theta,
 )
+from BAPAO.parameters import S0_SLOPE_FACTOR
 from BAPAO.presets import make_config, single_profile_observation
 from BAPAO.priors import GaussianPrior
 
@@ -62,45 +63,54 @@ RESULT_KEYS = {
     "acceptance_fraction",
     "fixed_params",
     "runtime_seconds",
+    "posterior_std",
     "posterior_std_log",
-    "double_exp_prior",
+    "uncertainty_scale",
+    "posterior_std_scaled",
+    "posterior_std_log_scaled",
+    "prior",
 }
 
 
-def thermal_double_exponential(xi: np.ndarray, s0: np.ndarray, k: np.ndarray) -> np.ndarray:
+def thermal_double_exponential(
+    xi: np.ndarray, s0: np.ndarray, k: np.ndarray
+) -> np.ndarray:
     """Evaluate the thermal ALD double-exponential profile for a batch of walkers.
 
     Args:
-        xi: Normalised depths, shape (n,).
-        s0: Sticking probabilities, shape (n_walkers,).
-        k: Dimensionless doses, shape (n_walkers,).
+        xi (np.ndarray): Normalised depths, shape (n,).
+        s0 (np.ndarray): Sticking probabilities, shape (n_walkers,).
+        k (np.ndarray): Dimensionless doses, shape (n_walkers,).
 
     Returns:
-        Coverage profiles of shape (n_walkers, n).
+        np.ndarray: Coverage profiles of shape (n_walkers, n).
     """
     s0 = np.atleast_1d(np.asarray(s0, dtype=float)).reshape(-1, 1)
     k = np.atleast_1d(np.asarray(k, dtype=float)).reshape(-1, 1)
     amplitude = 0.75 * ASPECT_RATIO**2 * s0 * k
-    slope = ASPECT_RATIO * np.sqrt(0.75 * 0.79 * s0)
+    slope = ASPECT_RATIO * np.sqrt(0.75 * S0_SLOPE_FACTOR * s0)
     return 1.0 - np.exp(-amplitude * np.exp(-slope * xi[np.newaxis, :]))
 
 
 class FakeThermalModel:
-    """Analytic stand-in for a surrogate, mirroring the SurrogateModel.evaluate contract."""
+    """Analytic surrogate stand-in that follows the SurrogateModel.evaluate contract."""
 
     def __init__(self):
         """Initialise the evaluation counter."""
         self.rows_evaluated = 0
 
-    def evaluate(self, xi: np.ndarray, **params: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Evaluate the profile, returning (n,) for one walker and (n_walkers, n) otherwise.
+    def evaluate(
+        self, xi: np.ndarray, **params: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Evaluate the profile and count the walker rows evaluated.
 
         Args:
-            xi: Normalised depths.
-            **params: Parameter arrays; only 's0' and 'k' are used.
+            xi (np.ndarray): Normalised depths.
+            **params (np.ndarray): Parameter arrays; only 's0' and 'k' are used.
 
         Returns:
-            Tuple of the evaluation depths and the predicted coverage.
+            tuple[np.ndarray, np.ndarray]: The evaluation depths and the predicted
+                coverage, shape (n,) for one walker and (n_walkers, n) otherwise.
         """
         xi = np.atleast_1d(np.asarray(xi, dtype=float))
         theta = thermal_double_exponential(xi, params["s0"], params["k"])
@@ -111,31 +121,37 @@ class FakeThermalModel:
 
 
 class RecordingTerm:
-    """Likelihood term that returns zeros and records the batch sizes it was asked for."""
+    """Likelihood term that returns -1.0 per walker and records the batch sizes."""
 
     def __init__(self, n_observations: int = 1):
         """Initialise the recorder.
 
         Args:
-            n_observations: Value reported by num_observations.
+            n_observations (int): Value reported by num_observations.
         """
         self.batch_sizes: list[int] = []
         self._n_observations = n_observations
 
     @property
     def num_observations(self) -> int:
-        """Return the configured number of observations."""
+        """Return the configured number of observations.
+
+        Returns:
+            int: The number of observations given at construction.
+        """
         return self._n_observations
 
-    def log_likelihood_vectorized(self, model: object, params: Mapping[str, np.ndarray]):
+    def log_likelihood_vectorized(
+        self, model: object, params: Mapping[str, np.ndarray]
+    ) -> np.ndarray:
         """Record the batch size and return a constant log-likelihood.
 
         Args:
-            model: Ignored.
-            params: Parameter batch.
+            model (object): Ignored.
+            params (Mapping[str, np.ndarray]): Parameter batch.
 
         Returns:
-            Array of -1.0 values, one per walker.
+            np.ndarray: Array of -1.0 values, one per walker.
         """
         n_rows = len(next(iter(params.values())))
         self.batch_sizes.append(n_rows)
@@ -149,7 +165,7 @@ class RecordingPrior:
         """Store the wrapped prior.
 
         Args:
-            prior: Prior whose values are returned.
+            prior (GaussianPrior): Prior whose values are returned.
         """
         self.prior = prior
         self.received: list[dict[str, np.ndarray]] = []
@@ -158,27 +174,31 @@ class RecordingPrior:
         """Record the parameters and delegate to the wrapped prior.
 
         Args:
-            params: Parameter batch.
+            params (dict[str, np.ndarray]): Parameter batch.
 
         Returns:
-            Log-prior values from the wrapped prior.
+            np.ndarray: Log-prior values from the wrapped prior.
         """
         self.received.append({name: np.array(value) for name, value in params.items()})
         return self.prior.log_prior_vectorized(params)
 
     def summary(self) -> dict[str, object]:
-        """Return the wrapped prior's summary."""
+        """Return the wrapped prior's summary.
+
+        Returns:
+            dict[str, object]: The summary of the wrapped prior.
+        """
         return self.prior.summary()
 
 
 def make_synthetic_profile(seed: int = RANDOM_STATE) -> tuple[np.ndarray, np.ndarray]:
-    """Generate a noisy synthetic profile from the analytic model at the true parameters.
+    """Generate a noisy synthetic profile from the analytic model at the truth.
 
     Args:
-        seed: Seed for the noise generator.
+        seed (int): Seed for the noise generator.
 
     Returns:
-        Tuple of depths and noisy observed coverage.
+        tuple[np.ndarray, np.ndarray]: The depths and the noisy observed coverage.
     """
     rng = np.random.default_rng(seed)
     xi = np.linspace(0.0, 1.0, N_XI)
@@ -186,28 +206,38 @@ def make_synthetic_profile(seed: int = RANDOM_STATE) -> tuple[np.ndarray, np.nda
     return xi, theta + rng.normal(0.0, NOISE_SIGMA, size=xi.size)
 
 
-def run_quietly(random_state: int | np.random.Generator = RANDOM_STATE, **kwargs: object):
-    """Run run_mcmc with a fixed random_state and the tqdm progress bar suppressed.
+def run_quietly(
+    random_state: int | np.random.Generator = RANDOM_STATE, **kwargs: object
+) -> dict[str, object]:
+    """Run run_mcmc with a given random_state and its console output suppressed.
 
     Args:
-        random_state: Seed or generator forwarded to run_mcmc.
-        **kwargs: Forwarded to run_mcmc.
+        random_state (int | np.random.Generator): Seed or generator forwarded to
+            run_mcmc.
+        **kwargs (object): Forwarded to run_mcmc.
 
     Returns:
-        The run_mcmc results dictionary.
+        dict[str, object]: The run_mcmc results dictionary.
     """
-    with contextlib.redirect_stderr(io.StringIO()):
+    # tqdm writes to stderr; the uncalibrated-lambda note goes to stdout
+    with (
+        contextlib.redirect_stderr(io.StringIO()),
+        contextlib.redirect_stdout(io.StringIO()),
+    ):
         return run_mcmc(random_state=random_state, **kwargs)
 
 
-def thermal_config(constraint: Callable[[dict[str, float]], bool] | None = None):
+def thermal_config(
+    constraint: Callable[[dict[str, float]], bool] | None = None,
+) -> dict[str, object]:
     """Build the standard (s0, k) config used throughout these tests.
 
     Args:
-        constraint: Optional physical constraint.
+        constraint (Callable[[dict[str, float]], bool] | None): Optional physical
+            constraint.
 
     Returns:
-        A validated config dictionary.
+        dict[str, object]: A validated config dictionary.
     """
     return make_config(names=["s0", "k"], bounds=BOUNDS, constraint=constraint)
 
@@ -230,7 +260,9 @@ class TestParameterUnpacking(unittest.TestCase):
 
     def test_resolve_broadcasts_scalar_fixed_param(self):
         """A scalar fixed parameter is repeated for every walker."""
-        config = make_config(names=["s0", "k"], bounds=BOUNDS, fixed_params={"d0": 1e-4})
+        config = make_config(
+            names=["s0", "k"], bounds=BOUNDS, fixed_params={"d0": 1e-4}
+        )
         theta = np.zeros((3, 2))
         resolved = resolve_parameter_batch(theta, config)
         np.testing.assert_allclose(resolved["d0"], np.full(3, 1e-4))
@@ -238,13 +270,17 @@ class TestParameterUnpacking(unittest.TestCase):
     def test_resolve_keeps_per_walker_fixed_param(self):
         """A fixed parameter with one value per walker is passed through unchanged."""
         values = [1e-4, 2e-4, 3e-4]
-        config = make_config(names=["s0", "k"], bounds=BOUNDS, fixed_params={"d0": values})
+        config = make_config(
+            names=["s0", "k"], bounds=BOUNDS, fixed_params={"d0": values}
+        )
         resolved = resolve_parameter_batch(np.zeros((3, 2)), config)
         np.testing.assert_allclose(resolved["d0"], values)
 
     def test_resolve_rejects_mismatched_fixed_param_length(self):
-        """A fixed parameter whose length is neither 1 nor n_walkers raises ValueError."""
-        config = make_config(names=["s0", "k"], bounds=BOUNDS, fixed_params={"d0": [1e-4, 2e-4]})
+        """A fixed parameter of length neither 1 nor n_walkers raises ValueError."""
+        config = make_config(
+            names=["s0", "k"], bounds=BOUNDS, fixed_params={"d0": [1e-4, 2e-4]}
+        )
         with self.assertRaises(ValueError):
             resolve_parameter_batch(np.zeros((3, 2)), config)
 
@@ -271,8 +307,12 @@ class TestLogPrior(unittest.TestCase):
 
     def test_bounds_are_inclusive(self):
         """Points exactly on the bounds are accepted."""
-        theta = np.log10([[BOUNDS["s0"][0], BOUNDS["k"][1]], [BOUNDS["s0"][1], BOUNDS["k"][0]]])
-        np.testing.assert_array_equal(log_prior_vectorized(theta, self.config), [0.0, 0.0])
+        theta = np.log10(
+            [[BOUNDS["s0"][0], BOUNDS["k"][1]], [BOUNDS["s0"][1], BOUNDS["k"][0]]]
+        )
+        np.testing.assert_array_equal(
+            log_prior_vectorized(theta, self.config), [0.0, 0.0]
+        )
 
     def test_constraint_rejects_rows(self):
         """Rows violating the configured constraint receive -inf."""
@@ -285,32 +325,46 @@ class TestLogPrior(unittest.TestCase):
         seen: list[dict[str, float]] = []
 
         def constraint(params: dict[str, float]) -> bool:
-            """Record the parameters and accept everything."""
+            """Record the parameters and accept everything.
+
+            Args:
+                params (dict[str, float]): Active and fixed parameters of one walker.
+
+            Returns:
+                bool: Always True.
+            """
             seen.append(params)
             return True
 
         config = make_config(
-            names=["s0", "k"], bounds=BOUNDS, fixed_params={"d0": 1e-5}, constraint=constraint
+            names=["s0", "k"],
+            bounds=BOUNDS,
+            fixed_params={"d0": 1e-5},
+            constraint=constraint,
         )
         log_prior_vectorized(self.theta[:1], config)
         self.assertEqual(set(seen[0]), {"s0", "k", "d0"})
         self.assertAlmostEqual(seen[0]["d0"], 1e-5)
 
     def test_gaussian_prior_added_only_for_valid_rows(self):
-        """The informative prior is added to valid rows and never evaluated on invalid ones."""
+        """The informative prior is added to valid rows and skips the invalid ones."""
         gaussian = GaussianPrior(means={"s0": TRUE_S0}, sigmas={"s0": 0.2 * TRUE_S0})
         recorder = RecordingPrior(gaussian)
         lp = log_prior_vectorized(self.theta, self.config, prior=recorder)
 
-        expected = gaussian.log_prior_vectorized(unpack_theta(self.theta[:2], ["s0", "k"]))
+        expected = gaussian.log_prior_vectorized(
+            unpack_theta(self.theta[:2], ["s0", "k"])
+        )
         np.testing.assert_allclose(lp[:2], expected)
         self.assertTrue(np.all(np.isneginf(lp[2:])))
         self.assertEqual(len(recorder.received), 1)
         self.assertEqual(recorder.received[0]["s0"].shape, (2,))
 
     def test_prior_skipped_when_no_rows_valid(self):
-        """The informative prior is not called at all when every row is out of bounds."""
-        recorder = RecordingPrior(GaussianPrior(means={"s0": TRUE_S0}, sigmas={"s0": 1e-3}))
+        """The informative prior is not called when every row is out of bounds."""
+        recorder = RecordingPrior(
+            GaussianPrior(means={"s0": TRUE_S0}, sigmas={"s0": 1e-3})
+        )
         lp = log_prior_vectorized(self.theta[2:], self.config, prior=recorder)
         self.assertTrue(np.all(np.isneginf(lp)))
         self.assertEqual(recorder.received, [])
@@ -320,7 +374,7 @@ class TestLogPosterior(unittest.TestCase):
     """Tests for log_posterior_vectorized."""
 
     def test_posterior_is_prior_plus_likelihood(self):
-        """For valid rows the posterior equals the prior plus the profile log-likelihood."""
+        """For valid rows the posterior is the prior plus the profile log-likelihood."""
         xi, theta_obs = make_synthetic_profile()
         observation = single_profile_observation(xi, theta_obs, NOISE_SIGMA)
         model = FakeThermalModel()
@@ -328,10 +382,14 @@ class TestLogPosterior(unittest.TestCase):
         prior = GaussianPrior(means={"s0": TRUE_S0}, sigmas={"s0": 0.2 * TRUE_S0})
         theta = np.array([[np.log10(TRUE_S0), np.log10(TRUE_K)], [-2.5, -0.5]])
 
-        posterior = log_posterior_vectorized(theta, config, model, [observation], prior=prior)
+        posterior = log_posterior_vectorized(
+            theta, config, model, [observation], prior=prior
+        )
         expected = log_prior_vectorized(
             theta, config, prior=prior
-        ) + observation.log_likelihood_vectorized(model, unpack_theta(theta, ["s0", "k"]))
+        ) + observation.log_likelihood_vectorized(
+            model, unpack_theta(theta, ["s0", "k"])
+        )
         np.testing.assert_allclose(posterior, expected)
         # the truth should be far more probable than a displaced point
         self.assertGreater(posterior[0], posterior[1])
@@ -347,7 +405,9 @@ class TestLogPosterior(unittest.TestCase):
     def test_all_invalid_rows_never_call_likelihood(self):
         """When every row is out of bounds the likelihood is not evaluated."""
         term = RecordingTerm()
-        posterior = log_posterior_vectorized(np.zeros((3, 2)), thermal_config(), None, [term])
+        posterior = log_posterior_vectorized(
+            np.zeros((3, 2)), thermal_config(), None, [term]
+        )
         self.assertTrue(np.all(np.isneginf(posterior)))
         self.assertEqual(term.batch_sizes, [])
 
@@ -357,15 +417,17 @@ class TestLogPosterior(unittest.TestCase):
         class LumpingTerm(RecordingTerm):
             """Likelihood term that returns a single value for all walkers."""
 
-            def log_likelihood_vectorized(self, model: object, params: Mapping[str, np.ndarray]):
+            def log_likelihood_vectorized(
+                self, model: object, params: Mapping[str, np.ndarray]
+            ) -> np.ndarray:
                 """Return a shape (1,) log-likelihood.
 
                 Args:
-                    model: Ignored.
-                    params: Parameter batch.
+                    model (object): Ignored.
+                    params (Mapping[str, np.ndarray]): Parameter batch.
 
                 Returns:
-                    Array holding one value.
+                    np.ndarray: Array holding one value.
                 """
                 return np.array([-1.0])
 
@@ -394,7 +456,9 @@ class TestBicAndObservationCount(unittest.TestCase):
         observations = [
             ProfileObservation(np.linspace(0, 1, 10), np.zeros(10), 0.1),
             ProfileObservation(np.linspace(0, 1, 15), np.zeros(15), 0.1),
-            GaussianObservation(observed=1.0, sigma=0.1, predictor=lambda model, params: 1.0),
+            GaussianObservation(
+                observed=1.0, sigma=0.1, predictor=lambda model, params: 1.0
+            ),
         ]
         self.assertEqual(observation_count(observations), 26)
 
@@ -420,14 +484,18 @@ class TestInitialPositions(unittest.TestCase):
         """Walkers violating the constraint are redrawn until every walker is valid."""
         # the default k centre is ~0.32, so roughly half the first draw is rejected
         config = thermal_config(constraint=lambda params: params["k"] < 0.3)
-        p0 = _build_initial_positions(config, 64, random_state=np.random.default_rng(RANDOM_STATE))
+        p0 = _build_initial_positions(
+            config, 64, random_state=np.random.default_rng(RANDOM_STATE)
+        )
         self.assertTrue(np.all(10 ** p0[:, 1] < 0.3))
 
     def test_impossible_constraint_raises(self):
-        """An unsatisfiable constraint raises RuntimeError instead of looping forever."""
+        """An unsatisfiable constraint raises RuntimeError instead of looping on."""
         config = thermal_config(constraint=lambda params: False)
         with self.assertRaises(RuntimeError):
-            _build_initial_positions(config, 4, random_state=np.random.default_rng(RANDOM_STATE))
+            _build_initial_positions(
+                config, 4, random_state=np.random.default_rng(RANDOM_STATE)
+            )
 
     def test_positions_reproducible(self):
         """Identically seeded generators give identical positions."""
@@ -440,7 +508,7 @@ class TestInitialPositions(unittest.TestCase):
         np.testing.assert_array_equal(first, second)
 
     def test_positions_honour_initial_estimates(self):
-        """Walkers cluster around the supplied initial estimates with the supplied spreads."""
+        """Walkers cluster around the given initial estimates with the given spreads."""
         p0 = _build_initial_positions(
             thermal_config(),
             200,
@@ -448,7 +516,9 @@ class TestInitialPositions(unittest.TestCase):
             initial_spreads={"s0": 0.01, "k": 0.02},
             random_state=np.random.default_rng(RANDOM_STATE),
         )
-        np.testing.assert_allclose(p0.mean(axis=0), np.log10([TRUE_S0, TRUE_K]), atol=0.01)
+        np.testing.assert_allclose(
+            p0.mean(axis=0), np.log10([TRUE_S0, TRUE_K]), atol=0.01
+        )
         np.testing.assert_allclose(p0.std(axis=0), [0.01, 0.02], rtol=0.2)
 
 
@@ -487,15 +557,34 @@ class TestRunMcmc(unittest.TestCase):
         self.assertEqual(results["map"].shape, (2,))
         self.assertEqual(results["mle"].shape, (2,))
         self.assertEqual(results["posterior_std_log"].shape, (2,))
-        self.assertEqual(results["sampler"].get_chain().shape, (SMALL_NSTEPS, SMALL_NWALKERS, 2))
+        np.testing.assert_allclose(
+            results["posterior_std"], results["samples"].std(axis=0)
+        )
+        np.testing.assert_allclose(
+            results["posterior_std_log"], results["samples_log"].std(axis=0)
+        )
+        # no calibration for (s0, k) is registered in the tests, so lambda is 1
+        np.testing.assert_array_equal(results["uncertainty_scale"], [1.0, 1.0])
+        np.testing.assert_array_equal(
+            results["posterior_std_scaled"], results["posterior_std"]
+        )
+        self.assertEqual(
+            results["sampler"].get_chain().shape, (SMALL_NSTEPS, SMALL_NWALKERS, 2)
+        )
 
         np.testing.assert_allclose(results["samples"], 10 ** results["samples_log"])
-        np.testing.assert_allclose(results["map"], results["samples"][np.argmax(results["logp"])])
+        np.testing.assert_allclose(
+            results["map"], results["samples"][np.argmax(results["logp"])]
+        )
         np.testing.assert_allclose(
             results["mle"], results["samples"][np.argmax(results["loglike"])]
         )
-        self.assertAlmostEqual(results["max_loglike"], float(np.max(results["loglike"])))
-        self.assertAlmostEqual(results["bic"], compute_bic(results["max_loglike"], 2, N_XI))
+        self.assertAlmostEqual(
+            results["max_loglike"], float(np.max(results["loglike"]))
+        )
+        self.assertAlmostEqual(
+            results["bic"], compute_bic(results["max_loglike"], 2, N_XI)
+        )
         # with a flat prior the posterior and likelihood coincide inside the bounds
         np.testing.assert_allclose(results["logp"], results["loglike"])
 
@@ -511,14 +600,16 @@ class TestRunMcmc(unittest.TestCase):
         self.assertGreaterEqual(results["acceptance_fraction"], 0.0)
         self.assertLessEqual(results["acceptance_fraction"], 1.0)
         self.assertGreaterEqual(results["runtime_seconds"], 0.0)
-        self.assertIsNone(results["double_exp_prior"])
+        self.assertIsNone(results["prior"])
 
     def test_observations_list_matches_trio(self):
-        """Passing an observations list gives the same chain as the xi/theta/sigma trio."""
+        """An observations list gives the same chain as the xi/theta/sigma trio."""
         results = run_quietly(
             model=FakeThermalModel(),
             config=self.config,
-            observations=[single_profile_observation(self.xi, self.theta_obs, NOISE_SIGMA)],
+            observations=[
+                single_profile_observation(self.xi, self.theta_obs, NOISE_SIGMA)
+            ],
             nwalkers=SMALL_NWALKERS,
             nsteps=SMALL_NSTEPS,
         )
@@ -526,7 +617,11 @@ class TestRunMcmc(unittest.TestCase):
 
     def test_observation_mapping_accepted(self):
         """A plain mapping with profile keys is accepted as an observation."""
-        observation = {"xi_obs": self.xi, "theta_obs": self.theta_obs, "theta_sigma": NOISE_SIGMA}
+        observation = {
+            "xi_obs": self.xi,
+            "theta_obs": self.theta_obs,
+            "theta_sigma": NOISE_SIGMA,
+        }
         results = run_quietly(
             model=FakeThermalModel(),
             config=self.config,
@@ -537,7 +632,7 @@ class TestRunMcmc(unittest.TestCase):
         self.assertEqual(results["n_observations"], N_XI)
 
     def test_prior_is_reflected_in_logp(self):
-        """With a Gaussian prior, logp - loglike equals the prior evaluated on the samples."""
+        """With a Gaussian prior, logp - loglike equals the prior on the samples."""
         prior = GaussianPrior(means={"s0": TRUE_S0}, sigmas={"s0": 0.2 * TRUE_S0})
         results = run_quietly(
             model=FakeThermalModel(),
@@ -549,13 +644,19 @@ class TestRunMcmc(unittest.TestCase):
             nsteps=SMALL_NSTEPS,
             prior=prior,
         )
-        expected = prior.log_prior_vectorized(unpack_theta(results["samples_log"], ["s0", "k"]))
-        np.testing.assert_allclose(results["logp"] - results["loglike"], expected, atol=1e-6)
-        self.assertIs(results["double_exp_prior"], prior)
+        expected = prior.log_prior_vectorized(
+            unpack_theta(results["samples_log"], ["s0", "k"])
+        )
+        np.testing.assert_allclose(
+            results["logp"] - results["loglike"], expected, atol=1e-6
+        )
+        self.assertIs(results["prior"], prior)
 
     def test_fixed_params_reported(self):
         """Fixed parameters are echoed back and included in all_parameter_names."""
-        config = make_config(names=["s0", "k"], bounds=BOUNDS, fixed_params={"d0": 1e-6})
+        config = make_config(
+            names=["s0", "k"], bounds=BOUNDS, fixed_params={"d0": 1e-6}
+        )
         results = run_quietly(
             model=FakeThermalModel(),
             config=config,
@@ -602,6 +703,62 @@ class TestRunMcmc(unittest.TestCase):
                 init_theta_log=np.zeros((SMALL_NWALKERS, 3)),
             )
 
+    def test_uncertainty_scale_multiplies_std(self):
+        """An explicit lambda scales the reported standard deviations per parameter."""
+        results = run_quietly(
+            model=FakeThermalModel(),
+            config=self.config,
+            xi_obs=self.xi,
+            theta_obs=self.theta_obs,
+            theta_sigma=NOISE_SIGMA,
+            nwalkers=SMALL_NWALKERS,
+            nsteps=SMALL_NSTEPS,
+            uncertainty_scale={"s0": 2.5},
+        )
+        np.testing.assert_array_equal(results["uncertainty_scale"], [2.5, 1.0])
+        np.testing.assert_allclose(
+            results["posterior_std_scaled"], results["posterior_std"] * [2.5, 1.0]
+        )
+        np.testing.assert_allclose(
+            results["posterior_std_log_scaled"],
+            results["posterior_std_log"] * [2.5, 1.0],
+        )
+
+    def test_uncalibrated_run_prints_note(self):
+        """Without a calibration, run_mcmc says that the std is unscaled."""
+        stdout = io.StringIO()
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            contextlib.redirect_stdout(stdout),
+        ):
+            run_mcmc(
+                model=FakeThermalModel(),
+                config=self.config,
+                xi_obs=self.xi,
+                theta_obs=self.theta_obs,
+                theta_sigma=NOISE_SIGMA,
+                nwalkers=SMALL_NWALKERS,
+                nsteps=5,
+                random_state=RANDOM_STATE,
+            )
+        self.assertIn("No uncertainty scale calibrated", stdout.getvalue())
+
+    def test_bad_uncertainty_scale_fails_before_sampling(self):
+        """A lambda for a parameter that is not sampled raises before any step."""
+        model = FakeThermalModel()
+        with self.assertRaises(ValueError):
+            run_quietly(
+                model=model,
+                config=self.config,
+                xi_obs=self.xi,
+                theta_obs=self.theta_obs,
+                theta_sigma=NOISE_SIGMA,
+                nwalkers=SMALL_NWALKERS,
+                nsteps=SMALL_NSTEPS,
+                uncertainty_scale={"r": 2.0},
+            )
+        self.assertEqual(model.rows_evaluated, 0)
+
     def test_missing_observations_raise(self):
         """Neither observations nor the full trio raises ValueError."""
         with self.assertRaises(ValueError):
@@ -618,7 +775,9 @@ class TestRunMcmc(unittest.TestCase):
 
     def test_no_free_parameters_raise(self):
         """A config with every parameter fixed raises ValueError."""
-        config = make_config(names=[], bounds={}, fixed_params={"s0": TRUE_S0, "k": TRUE_K})
+        config = make_config(
+            names=[], bounds={}, fixed_params={"s0": TRUE_S0, "k": TRUE_K}
+        )
         with self.assertRaises(ValueError):
             run_mcmc(
                 model=FakeThermalModel(),
@@ -640,11 +799,13 @@ class TestDeterminism(unittest.TestCase):
         """Run a short chain on the synthetic profile.
 
         Args:
-            random_state: Seed or generator passed to run_mcmc.
-            global_seed: Seed for the global numpy RNG, which must not influence the chain.
+            random_state (int | np.random.Generator): Seed or generator passed to
+                run_mcmc.
+            global_seed (int): Seed for the global numpy RNG, which must not
+                influence the chain.
 
         Returns:
-            The run_mcmc results dictionary.
+            dict[str, object]: The run_mcmc results dictionary.
         """
         xi, theta_obs = make_synthetic_profile()
         np.random.seed(global_seed)
@@ -665,7 +826,9 @@ class TestDeterminism(unittest.TestCase):
         second = self.run_short(RANDOM_STATE)
         np.testing.assert_array_equal(first["samples"], second["samples"])
         np.testing.assert_array_equal(first["logp"], second["logp"])
-        np.testing.assert_array_equal(first["sampler"].get_chain(), second["sampler"].get_chain())
+        np.testing.assert_array_equal(
+            first["sampler"].get_chain(), second["sampler"].get_chain()
+        )
 
     def test_global_rng_does_not_affect_chain(self):
         """The global numpy seed is irrelevant once random_state is given."""
@@ -686,10 +849,12 @@ class TestDeterminism(unittest.TestCase):
         self.assertFalse(np.array_equal(first["samples"], second["samples"]))
 
     def test_emcee_moves_are_seeded(self):
-        """Same start but different seeds still diverge, so emcee's moves follow random_state."""
+        """From one start, other seeds diverge: emcee's moves follow random_state."""
         xi, theta_obs = make_synthetic_profile()
         p0 = _build_initial_positions(
-            thermal_config(), SMALL_NWALKERS, random_state=np.random.default_rng(RANDOM_STATE)
+            thermal_config(),
+            SMALL_NWALKERS,
+            random_state=np.random.default_rng(RANDOM_STATE),
         )
         common = {
             "model": FakeThermalModel(),

@@ -1,9 +1,10 @@
 """End-to-end test of the thermal ALD workflow on experimental data.
 
-Mirrors examples/thermal_ald_experimental_data.ipynb: load the TMA/water profile of Puurunen,
-fit the double exponential, turn the fitted sticking probability into a Gaussian prior, build the
-thermal surrogate and run MCMC, then plot the MAP prediction of the physics model against the
-data. The chain is much shorter than in the notebook to keep the runtime acceptable.
+Mirrors examples/thermal_ald_experimental_data.ipynb: load the TMA/water profile of
+Puurunen, fit the double exponential, turn the fitted sticking probability into a
+Gaussian prior, build the thermal surrogate and run MCMC, then plot the MAP prediction
+of the physics model against the data. The chain is much shorter than in the notebook
+to keep the runtime acceptable.
 """
 
 import matplotlib
@@ -51,21 +52,22 @@ NSTEPS = 400
 LITERATURE_S0 = 5.02e-3
 # k found by the notebook's 32 walker x 5000 step run
 NOTEBOOK_MAP_K = 2.385e-2
-# runs over several seeds land within ~4 % of both references; 1.25 still flags real drift
+# runs over several seeds land within ~4 % of both references; 1.25 still flags real
+# drift
 RELATIVE_FACTOR_TOLERANCE = 1.25
 ACCEPTANCE_BAND = (0.1, 0.8)
 
 
 def within_factor(value: float, reference: float, factor: float) -> bool:
-    """Check whether a positive value lies within a multiplicative factor of a reference.
+    """Check whether a positive value is within a multiplicative factor of a reference.
 
     Args:
-        value: Value to check.
-        reference: Reference value.
-        factor: Allowed multiplicative deviation (> 1).
+        value (float): Value to check.
+        reference (float): Reference value.
+        factor (float): Allowed multiplicative deviation (> 1).
 
     Returns:
-        True if reference / factor <= value <= reference * factor.
+        bool: True if reference / factor <= value <= reference * factor.
     """
     return reference / factor <= value <= reference * factor
 
@@ -75,7 +77,7 @@ class TestThermalExperimentalWorkflow(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        """Load the data, fit, build the prior and surrogate, and run a short MCMC chain."""
+        """Load the data, fit, build the prior and surrogate, and run a short chain."""
         cls.dataset = load_experimental_profile_csv(DATA_PATH)
         cls.xi_obs = cls.dataset["xi_obs"]
         cls.theta_obs = cls.dataset["theta_obs"]
@@ -127,7 +129,7 @@ class TestThermalExperimentalWorkflow(unittest.TestCase):
         self.assertAlmostEqual(float(np.max(self.theta_obs)), 1.0)
 
     def test_double_exponential_fit(self):
-        """The double-exponential fit gives a sticking probability close to the literature."""
+        """The double-exponential fit gives an s0 close to the literature value."""
         self.assertEqual(len(self.popt), 2)
         self.assertEqual(set(self.fit_results), {"sticking_prob", "dim_dose"})
         self.assertTrue(
@@ -136,14 +138,18 @@ class TestThermalExperimentalWorkflow(unittest.TestCase):
         )
 
     def test_map_matches_literature(self):
-        """The MAP sticking probability and dose agree with the literature and notebook."""
+        """The MAP s0 and k agree with the literature and the notebook run."""
         self.assertEqual(self.results["parameter_names"], PARAMETERS)
         self.assertTrue(
-            within_factor(self.map_dict["s0"], LITERATURE_S0, RELATIVE_FACTOR_TOLERANCE),
+            within_factor(
+                self.map_dict["s0"], LITERATURE_S0, RELATIVE_FACTOR_TOLERANCE
+            ),
             msg=f"MAP s0 {self.map_dict['s0']:.3e} vs literature {LITERATURE_S0:.3e}",
         )
         self.assertTrue(
-            within_factor(self.map_dict["k"], NOTEBOOK_MAP_K, RELATIVE_FACTOR_TOLERANCE),
+            within_factor(
+                self.map_dict["k"], NOTEBOOK_MAP_K, RELATIVE_FACTOR_TOLERANCE
+            ),
             msg=f"MAP k {self.map_dict['k']:.3e} vs notebook {NOTEBOOK_MAP_K:.3e}",
         )
 
@@ -162,7 +168,9 @@ class TestThermalExperimentalWorkflow(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(self.results["loglike"])))
         for index, name in enumerate(PARAMETERS):
             lo, hi = PARAM_BOUNDS[name]
-            self.assertTrue(np.all((samples[:, index] >= lo) & (samples[:, index] <= hi)))
+            self.assertTrue(
+                np.all((samples[:, index] >= lo) & (samples[:, index] <= hi))
+            )
 
     def test_bic_finite(self):
         """The BIC is finite and counts every profile point."""

@@ -31,9 +31,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Check formatting
         run: uvx ruff@${RUFF_VERSION} format --check src tests
-      # src still has pre-existing lint findings; widen this to `src tests` once they are fixed
-      - name: Lint tests
-        run: uvx ruff@${RUFF_VERSION} check tests
+      - name: Lint
+        run: uvx ruff@${RUFF_VERSION} check src tests
 
   test:
     name: Tests (${{ matrix.os }}, Python ${{ matrix.python-version }})

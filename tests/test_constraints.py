@@ -81,9 +81,15 @@ class TestDefaultPhysicalConstraint(unittest.TestCase):
 
     def test_all_constraints_must_hold(self):
         """Failing either constraint fails the combined check."""
-        self.assertTrue(default_physical_constraint({"s0": 0.5, "d0": 0.1, "s_CVD": 0.2}))
-        self.assertFalse(default_physical_constraint({"s0": 0.5, "d0": 0.6, "s_CVD": 0.2}))
-        self.assertFalse(default_physical_constraint({"s0": 0.5, "d0": 0.1, "s_CVD": 0.6}))
+        self.assertTrue(
+            default_physical_constraint({"s0": 0.5, "d0": 0.1, "s_CVD": 0.2})
+        )
+        self.assertFalse(
+            default_physical_constraint({"s0": 0.5, "d0": 0.6, "s_CVD": 0.2})
+        )
+        self.assertFalse(
+            default_physical_constraint({"s0": 0.5, "d0": 0.1, "s_CVD": 0.6})
+        )
 
     def test_r_is_unconstrained(self):
         """Recombination is not part of the built-in constraints."""

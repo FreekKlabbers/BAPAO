@@ -1,4 +1,4 @@
-"""Unit tests for the SurrogateModel wrapper, using fake numpy models instead of real weights."""
+"""Unit tests for the SurrogateModel wrapper, on fake numpy models, not real weights."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ import numpy as np
 
 from BAPAO.surrogates import SurrogateModel, _to_numpy
 
-# column weights for the fake model; powers of ten make each input column recoverable by eye
+# column weights for the fake model; powers of ten make each input column recoverable
+# by eye
 FAKE_COLUMN_WEIGHTS = (1.0, 10.0, 100.0, 1000.0, 10000.0, 100000.0)
 # surrogate inputs are float32 (eps ~1.2e-7) and numpy's simd log10 can differ by 1 ulp
 # between cpus, so the default rtol of 1e-7 is too strict
@@ -22,7 +23,7 @@ class FakeTensor:
         """Store the wrapped values.
 
         Args:
-            values: Array returned by .numpy().
+            values (np.ndarray): Array returned by .numpy().
         """
         self._values = values
 
@@ -30,38 +31,46 @@ class FakeTensor:
         """Return the wrapped values.
 
         Returns:
-            The stored array.
+            np.ndarray: The stored array.
         """
         return self._values
 
 
 class FakeModel:
-    """Fake Keras model that records its inputs and returns a weighted sum of the columns."""
+    """Fake Keras model that records its inputs and returns a weighted column sum."""
 
     def __init__(
-        self, *, flat_output: bool = False, as_tensor: bool = False, extra_outputs: int = 0
+        self,
+        *,
+        flat_output: bool = False,
+        as_tensor: bool = False,
+        extra_outputs: int = 0,
     ):
         """Configure the output format of the fake model.
 
         Args:
-            flat_output: Return a 1-D array instead of shape (n_rows, 1).
-            as_tensor: Wrap the output in a FakeTensor.
-            extra_outputs: Number of additional output columns appended after the first.
+            flat_output (bool): Return a 1-D array instead of shape (n_rows, 1).
+            as_tensor (bool): Wrap the output in a FakeTensor.
+            extra_outputs (int): Number of additional -1.0 output columns appended
+                after the first; ignored when flat_output is True.
         """
         self.flat_output = flat_output
         self.as_tensor = as_tensor
         self.extra_outputs = extra_outputs
         self.calls: list[tuple[np.ndarray, bool]] = []
 
-    def __call__(self, inputs: np.ndarray, training: bool = True) -> np.ndarray | FakeTensor:
+    def __call__(
+        self, inputs: np.ndarray, training: bool = True
+    ) -> np.ndarray | FakeTensor:
         """Record the call and return a deterministic function of the inputs.
 
         Args:
-            inputs: Input matrix of shape (n_rows, n_columns).
-            training: Training flag as passed by the caller.
+            inputs (np.ndarray): Input matrix of shape (n_rows, n_columns).
+            training (bool): Training flag as passed by the caller.
 
         Returns:
-            Weighted column sum, shaped according to the configured output format.
+            np.ndarray | FakeTensor: float32 weighted column sum, shaped according
+                to the configured output format.
         """
         self.calls.append((np.array(inputs, copy=True), training))
         weights = np.asarray(FAKE_COLUMN_WEIGHTS[: inputs.shape[1]], dtype=np.float64)
@@ -80,7 +89,7 @@ class FakeModel:
         """Inputs of the most recent call.
 
         Returns:
-            The recorded input matrix.
+            np.ndarray: The recorded input matrix.
         """
         return self.calls[-1][0]
 
@@ -163,18 +172,24 @@ class TestSurrogateInputMatrix(unittest.TestCase):
         )
 
     def test_custom_model_columns_select_and_order(self):
-        """Explicit model_columns decide which columns follow xi, and in which order."""
+        """Explicit model_columns set which columns follow xi, and in which order."""
         model = FakeModel()
-        surrogate = SurrogateModel(model, ["s0", "k", "d0"], model_columns=["d0", "s0", "k"])
+        surrogate = SurrogateModel(
+            model, ["s0", "k", "d0"], model_columns=["d0", "s0", "k"]
+        )
         surrogate.evaluate([0.5], s0=2.0, k=1000.0, d0=7.0)
-        np.testing.assert_allclose(model.last_inputs, [[0.5, 7.0, 2.0, 3.0]], rtol=FLOAT32_RTOL)
+        np.testing.assert_allclose(
+            model.last_inputs, [[0.5, 7.0, 2.0, 3.0]], rtol=FLOAT32_RTOL
+        )
 
     def test_params_outside_model_columns_ignored(self):
         """Parameters not listed in model_columns do not reach the network."""
         model = FakeModel()
         surrogate = SurrogateModel(model, ["s0", "k"])
         surrogate.evaluate([0.5], s0=2.0, k=1.0, r=9.0, d0=8.0)
-        np.testing.assert_allclose(model.last_inputs, [[0.5, 0.0, 2.0]], rtol=FLOAT32_RTOL)
+        np.testing.assert_allclose(
+            model.last_inputs, [[0.5, 0.0, 2.0]], rtol=FLOAT32_RTOL
+        )
 
     def test_k_log10_transform(self):
         """k is passed as log10(k) for every walker."""
@@ -195,10 +210,12 @@ class TestSurrogateInputMatrix(unittest.TestCase):
         model = FakeModel()
         surrogate = SurrogateModel(model, ["s0", "k", "r", "d0", "s_CVD"])
         surrogate.evaluate([0.0], s0=1e-3, k=1.0, r=1e-7, d0=1e-6, s_CVD=1e-8)
-        np.testing.assert_allclose(model.last_inputs[0, 2:], [1e-3, 1e-7, 1e-6, 1e-8], rtol=1e-6)
+        np.testing.assert_allclose(
+            model.last_inputs[0, 2:], [1e-3, 1e-7, 1e-6, 1e-8], rtol=1e-6
+        )
 
     def test_xi_tiled_and_params_repeated_per_walker(self):
-        """xi is tiled per walker and each walker's parameters fill a contiguous block."""
+        """xi is tiled per walker; each walker's parameters fill one block of rows."""
         model = FakeModel()
         surrogate = SurrogateModel(model, ["s0", "k"])
         surrogate.evaluate([0.0, 0.5, 1.0], s0=[0.1, 0.2], k=[10.0, 100.0])
@@ -206,8 +223,12 @@ class TestSurrogateInputMatrix(unittest.TestCase):
         inputs = model.last_inputs
         self.assertEqual(inputs.shape, (6, 3))
         np.testing.assert_allclose(inputs[:, 0], [0.0, 0.5, 1.0] * 2, rtol=FLOAT32_RTOL)
-        np.testing.assert_allclose(inputs[:, 1], [1.0, 1.0, 1.0, 2.0, 2.0, 2.0], rtol=FLOAT32_RTOL)
-        np.testing.assert_allclose(inputs[:, 2], [0.1, 0.1, 0.1, 0.2, 0.2, 0.2], rtol=FLOAT32_RTOL)
+        np.testing.assert_allclose(
+            inputs[:, 1], [1.0, 1.0, 1.0, 2.0, 2.0, 2.0], rtol=FLOAT32_RTOL
+        )
+        np.testing.assert_allclose(
+            inputs[:, 2], [0.1, 0.1, 0.1, 0.2, 0.2, 0.2], rtol=FLOAT32_RTOL
+        )
 
     def test_scalar_broadcast_against_walker_array(self):
         """A scalar parameter is repeated to match another parameter's walker count."""
@@ -218,14 +239,18 @@ class TestSurrogateInputMatrix(unittest.TestCase):
         inputs = model.last_inputs
         self.assertEqual(inputs.shape, (6, 3))
         np.testing.assert_allclose(inputs[:, 2], 0.3, rtol=FLOAT32_RTOL)
-        np.testing.assert_allclose(inputs[:, 1], [0.0, 0.0, 1.0, 1.0, 2.0, 2.0], rtol=FLOAT32_RTOL)
+        np.testing.assert_allclose(
+            inputs[:, 1], [0.0, 0.0, 1.0, 1.0, 2.0, 2.0], rtol=FLOAT32_RTOL
+        )
 
     def test_length_one_array_broadcast(self):
         """A length-1 array broadcasts like a scalar."""
         model = FakeModel()
         surrogate = SurrogateModel(model, ["s0", "k"])
         surrogate.evaluate([0.5], s0=np.array([0.3]), k=[1.0, 10.0])
-        np.testing.assert_allclose(model.last_inputs[:, 2], [0.3, 0.3], rtol=FLOAT32_RTOL)
+        np.testing.assert_allclose(
+            model.last_inputs[:, 2], [0.3, 0.3], rtol=FLOAT32_RTOL
+        )
 
     def test_model_called_once_with_training_false(self):
         """The network is called once per evaluate() in inference mode."""
@@ -240,7 +265,7 @@ class TestSurrogateValidation(unittest.TestCase):
     """Tests for evaluate() input validation."""
 
     def test_mismatched_lengths_raise(self):
-        """Parameter arrays of incompatible lengths raise ValueError naming the parameter."""
+        """Parameter arrays of incompatible lengths raise ValueError."""
         surrogate = SurrogateModel(FakeModel(), ["s0", "k"])
         with self.assertRaisesRegex(ValueError, "expected 1 or 3"):
             surrogate.evaluate([0.0], s0=[0.1, 0.2], k=[1.0, 2.0, 3.0])
@@ -265,7 +290,9 @@ class TestSurrogateOutput(unittest.TestCase):
     def test_many_walkers_shape(self):
         """Several walkers give theta of shape (n_walkers, n_points)."""
         surrogate = SurrogateModel(FakeModel(), ["s0", "k"])
-        _, theta = surrogate.evaluate(np.linspace(0, 1, 5), s0=[0.1, 0.2, 0.3, 0.4], k=1.0)
+        _, theta = surrogate.evaluate(
+            np.linspace(0, 1, 5), s0=[0.1, 0.2, 0.3, 0.4], k=1.0
+        )
         self.assertEqual(theta.shape, (4, 5))
 
     def test_output_values_mapped_to_walkers(self):

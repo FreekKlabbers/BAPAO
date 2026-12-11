@@ -1,22 +1,24 @@
-"""Physics-based continuum models for dose-dependent film growth.
+"""Physics-based continuum model for dose-dependent film growth in a feature.
 
-This module implements finite-difference solvers for transient dose-based
-continuum models. Supports unified physics handling all combinations of:
-thermal ALD (s0), CVD sticking (s_CVD), recombination (r), and desorption (d0).
+A finite-difference solver for the transient, dose-based continuum model of
+conformality in a high-aspect-ratio feature. One solver covers every combination
+of thermal ALD sticking (s0), CVD sticking (s_CVD), recombination (r) and
+desorption (d0); a process is switched off by setting its probability to zero.
+The precursor transport is solved with sparse linear algebra at every dose step.
 
-Model uses sparse matrix linear algebra for efficient computation.
-The unified DoseBasedContinuumUnified model handles all parameter combinations
-and is the single supported solver for profile simulation.
+Importing this module sets OMP_NUM_THREADS, MKL_NUM_THREADS, OPENBLAS_NUM_THREADS
+and NUMEXPR_NUM_THREADS to "1" unless they are already set. numpy and scipy are
+imported first, so this only reaches libraries that read the variables later.
 
-Key Classes:
-  DoseBasedContinuumUnified: Universal model for all parameter combinations
-  PhysicsModel: Unified interface for model selection and evaluation
+Classes:
+    DoseBasedContinuumUnified: The finite-difference solver.
+    PhysicsModel: Wrapper with the same evaluate(xi, **params) interface as
+        SurrogateModel.
 """
 
 from __future__ import annotations
 
 import os
-from typing import Optional
 
 import numpy as np
 from numpy.typing import NDArray
@@ -30,41 +32,29 @@ os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 
 
 class DoseBasedContinuumUnified:
-    """Unified dose-based continuum model for all ALD/CVD physics combinations.
+    """Dose-based continuum model for every ALD/CVD process combination.
 
-    Solves transient continuum equations with simultaneous support for:
-    - Thermal ALD sticking (s0)
-    - CVD sticking (s_CVD)
-    - Recombination (r)
-    - Desorption (d0)
+    Solves the transient continuum equations with thermal ALD sticking (s0), CVD
+    sticking (s_CVD), recombination (r) and desorption (d0) all active at once.
+    A process with probability zero simply drops out. ALD coverage is kept in
+    [0, 1], while CVD thickness is non-negative and unbounded; the reported
+    profile is their sum. The probabilities are not validated.
 
-    This model handles all parameter combinations elegantly, with degenerate
-    cases naturally occurring when any parameter is zero. Separates ALD
-    coverage (bounded [0,1]) from CVD thickness (unbounded), providing
-    physically consistent behavior across all regimes.
-
-    Attributes
-    ----------
-    sticking_prob : float
-        Thermal ALD sticking probability (0-1).
-    sticking_prob_cvd : float
-        CVD sticking probability (0-1).
-    recombination_prob : float
-        Recombination probability (0-1).
-    desorption_prob : float
-        Desorption probability (0-1).
-    dim_dose : float
-        Dimensionless dose parameter.
-    AR : int
-        Aspect ratio of the feature (geometry parameter).
-    xi : np.ndarray, optional
-        Spatial grid points after solve_transient, shape (N,).
-    theta_ald : np.ndarray, optional
-        ALD coverage (bounded) after solve_transient, shape (N,).
-    h_cvd : np.ndarray, optional
-        CVD thickness (unbounded) after solve_transient, shape (N,).
-    theta_total : np.ndarray, optional
-        Total thickness (ALD + CVD) after solve_transient, shape (N,).
+    Attributes:
+        sticking_prob (float): Thermal ALD sticking probability s0.
+        sticking_prob_cvd (float): CVD sticking probability s_CVD.
+        recombination_prob (float): Recombination probability r.
+        desorption_prob (float): Desorption probability d0.
+        dim_dose (float): Dimensionless dose k. Stored only: solve_transient
+            integrates to its own target_dose argument.
+        AR (int): Aspect ratio of the feature.
+        xi (np.ndarray | None): Spatial grid, shape (N,), set by solve_transient.
+        theta_ald (np.ndarray | None): ALD coverage in [0, 1], shape (N,), set by
+            solve_transient.
+        h_cvd (np.ndarray | None): CVD thickness (>= 0), shape (N,), set by
+            solve_transient.
+        theta_total (np.ndarray | None): Total thickness theta_ald + h_cvd,
+            shape (N,), set by solve_transient.
     """
 
     def __init__(
@@ -76,22 +66,16 @@ class DoseBasedContinuumUnified:
         dim_dose: float = 100.0,
         AR: int = 1000,
     ):
-        """Initialize DoseBasedContinuumUnified.
+        """Store the process probabilities and geometry; nothing is solved yet.
 
-        Parameters
-        ----------
-        sticking_prob : float
-            Thermal ALD sticking probability.
-        sticking_prob_cvd : float
-            CVD sticking probability.
-        recombination_prob : float
-            Recombination probability.
-        desorption_prob : float
-            Desorption probability.
-        dim_dose : float
-            Dimensionless dose parameter.
-        AR : int
-            Aspect ratio of the feature.
+        Args:
+            sticking_prob (float): Thermal ALD sticking probability s0.
+            sticking_prob_cvd (float): CVD sticking probability s_CVD.
+            recombination_prob (float): Recombination probability r.
+            desorption_prob (float): Desorption probability d0.
+            dim_dose (float): Dimensionless dose k (stored, not used by the
+                solver).
+            AR (int): Aspect ratio of the feature.
         """
         self.sticking_prob = sticking_prob
         self.sticking_prob_cvd = sticking_prob_cvd
@@ -100,37 +84,32 @@ class DoseBasedContinuumUnified:
         self.dim_dose = dim_dose
         self.AR = AR
 
-        self.xi: Optional[NDArray[np.float64]] = None
-        self.theta_ald: Optional[NDArray[np.float64]] = None
-        self.h_cvd: Optional[NDArray[np.float64]] = None
-        self.theta_total: Optional[NDArray[np.float64]] = None
+        self.xi: NDArray[np.float64] | None = None
+        self.theta_ald: NDArray[np.float64] | None = None
+        self.h_cvd: NDArray[np.float64] | None = None
+        self.theta_total: NDArray[np.float64] | None = None
 
     def _build_transport_matrix_sparse(self, N, dx, free_sites, alpha, beta, nu, AR):
-        """Construct sparse transport matrix for unified physics.
+        """Build the sparse linear system for the quasi-steady precursor transport.
 
-        Parameters
-        ----------
-        N : int
-            Number of spatial grid points.
-        dx : float
-            Spatial grid spacing.
-        free_sites : np.ndarray
-            Free site fraction (1 - theta_ald), shape (N,).
-        alpha : float
-            Dimensionless ALD rate coefficient.
-        beta : float
-            Dimensionless CVD rate coefficient.
-        nu : float
-            Dimensionless recombination rate coefficient.
-        AR : int
-            Aspect ratio.
+        Discretises n'' = (alpha * free_sites + beta + nu) * n with central
+        differences, a Dirichlet condition n = 1 at the entrance (xi = 0) and a
+        one-sided Robin condition n' + (alpha * free_sites[-1] + beta) / (2 AR) * n
+        = 0 at the bottom (xi = 1).
 
-        Returns
-        -------
-        A : scipy.sparse matrix
-            Sparse CSR format matrix.
-        b : np.ndarray
-            Right-hand side vector with boundary conditions.
+        Args:
+            N (int): Number of spatial grid points.
+            dx (float): Grid spacing.
+            free_sites (np.ndarray): Free-site fraction 1 - theta_ald, shape (N,).
+            alpha (float): ALD loss coefficient, (3/4) AR^2 s0.
+            beta (float): CVD loss coefficient, (3/4) AR^2 s_CVD.
+            nu (float): Recombination loss coefficient, (3/4) AR^2 r.
+            AR (int): Aspect ratio, used in the bottom boundary condition.
+
+        Returns:
+            tuple[scipy.sparse.csr_matrix, np.ndarray]: The (N, N) system matrix and
+                the right-hand side, shape (N,), which is 1 at the entrance and 0
+                elsewhere.
         """
         inv_dx2 = 1.0 / dx**2
         loss = alpha * free_sites + beta + nu
@@ -157,27 +136,24 @@ class DoseBasedContinuumUnified:
         N: int = 1000,
         num_time_steps: int = 1000,
     ) -> dict[str, NDArray[np.float64]]:
-        """Solve unified transient model to target dose.
+        """Integrate the model from zero coverage up to target_dose.
 
-        Integrates unified continuum equations with separated ALD coverage
-        (bounded) and CVD thickness (unbounded) using implicit finite
-        difference scheme.
+        Takes num_time_steps equal dose steps on a uniform grid of N points in
+        [0, 1]. Each step first solves the quasi-steady precursor concentration n
+        for the current free-site fraction, then advances ALD coverage
+        (d theta / dk = alpha n (1 - theta) - delta theta) and CVD thickness
+        (dh / dk = beta n - delta h) with an implicit Euler step, where
+        delta = (3/4) AR^2 d0. Both are clipped to their physical range. The
+        results are also stored on xi, theta_ald, h_cvd and theta_total.
 
-        Parameters
-        ----------
-        target_dose : float
-            Final dose value to integrate to.
-        N : int, optional
-            Number of spatial grid points. Default 1000.
-        num_time_steps : int, optional
-            Number of dose integration steps. Default 1000.
+        Args:
+            target_dose (float): Dimensionless dose k to integrate to.
+            N (int): Number of spatial grid points.
+            num_time_steps (int): Number of dose steps.
 
-        Returns
-        -------
-        xi : np.ndarray
-            Spatial grid points, shape (N,).
-        theta_total : np.ndarray
-            Total thickness (ALD + CVD), shape (N,).
+        Returns:
+            dict[str, np.ndarray]: "xi", the grid, and "theta", the total
+                thickness theta_ald + h_cvd, both of shape (N,).
         """
         s0 = self.sticking_prob
         s0_cvd = self.sticking_prob_cvd
@@ -205,7 +181,9 @@ class DoseBasedContinuumUnified:
             free_sites = 1.0 - theta_ald
 
             # Transport solve for precursor concentration
-            A_mat, b = self._build_transport_matrix_sparse(N, dx, free_sites, alpha, beta, nu, ar)
+            A_mat, b = self._build_transport_matrix_sparse(
+                N, dx, free_sites, alpha, beta, nu, ar
+            )
             n = spsolve(A_mat, b)
 
             # ALD (Implicit Euler - unconditionally stable, naturally bounded [0, 1])
@@ -234,22 +212,18 @@ class DoseBasedContinuumUnified:
         return result_dict
 
     def evaluate_at(self, query_points: NDArray[np.float64]) -> NDArray[np.float64]:
-        """Interpolate total thickness profile at arbitrary spatial points.
+        """Linearly interpolate the solved total thickness at the given points.
 
-        Parameters
-        ----------
-        query_points : np.ndarray
-            Spatial points for evaluation, shape (M,), values in [0, 1].
+        Points outside [0, 1] get the value at the nearest end of the grid.
 
-        Returns
-        -------
-        np.ndarray
-            Interpolated total thickness values, shape (M,).
+        Args:
+            query_points (np.ndarray): Positions xi, shape (M,).
 
-        Raises
-        ------
-        ValueError
-            If solve_transient has not been called yet.
+        Returns:
+            np.ndarray: Total thickness at query_points, shape (M,).
+
+        Raises:
+            ValueError: If solve_transient has not been run yet.
         """
         if self.theta_total is None or self.xi is None:
             raise ValueError("No profile solved yet. Run solve_transient first.")
@@ -257,79 +231,67 @@ class DoseBasedContinuumUnified:
 
 
 class PhysicsModel:
-    """Unified interface for physics-based continuum models.
+    """Physics-based profile model with the same interface as SurrogateModel.
 
-    Uses the unified continuum solver for all supported parameter
-    combinations and evaluates normalized thickness profiles.
+    Each evaluate call runs a fresh DoseBasedContinuumUnified simulation, so it
+    takes scalar parameters only (one parameter set per call).
 
-    Attributes
-    ----------
-    AR : int
-        Aspect ratio of the feature.
-    N : int
-        Number of spatial grid points for finite difference discretization.
+    Attributes:
+        AR (int): Aspect ratio of the feature.
+        N (int): Number of spatial grid points of the solver.
 
-    Examples
-    --------
-    >>> model = PhysicsModel(AR=10, N=500)
-    >>> xi, theta = model.evaluate(
-    ...     xi=np.linspace(0, 1, 100),
-    ...     s0=0.8,
-    ...     k=100.0
-    ... )
+    Examples:
+        >>> model = PhysicsModel(AR=10, N=500)
+        >>> xi, theta = model.evaluate(
+        ...     xi=np.linspace(0, 1, 100),
+        ...     s0=0.8,
+        ...     k=100.0,
+        ... )
+        >>> theta.shape
+        (100,)
     """
 
     def __init__(self, AR: int, N: int = 1000):
-        """Initialize PhysicsModel.
+        """Store the geometry and grid size.
 
-        Parameters
-        ----------
-        AR : int
-            Aspect ratio of the feature.
-        N : int, optional
-            Number of spatial grid points. Default 1000.
+        Args:
+            AR (int): Aspect ratio of the feature.
+            N (int): Number of spatial grid points of the solver.
         """
         self.AR = AR
         self.N = N
 
     def evaluate(self, xi, **params):
-        """Evaluate physics model at specified points and parameters.
+        """Simulate the profile for one parameter set and sample it at xi.
 
-        Dispatches to unified continuum solver that handles all parameter
-        combinations: s0 (thermal ALD), s_CVD (CVD), r (recombination),
-        and d0 (desorption) simultaneously.
+        Solves the continuum model on N grid points up to dose k and linearly
+        interpolates the total thickness (ALD + CVD) at xi. Keyword arguments
+        other than s0, k, r, d0 and s_CVD are ignored.
 
-        Parameters
-        ----------
-        xi : array-like
-            Spatial evaluation points, shape (M,), values in [0, 1].
-        **params : dict
-            Parameter dictionary including:
-            - 's0': Thermal adsorption sticking probability
-            - 'k': Dimensionless dose parameter
-            - 'r': (optional) Recombination probability, default 0
-            - 'd0': (optional) Desorption probability, default 0
-            - 's_CVD': (optional) CVD sticking probability, default 0
+        Args:
+            xi (ArrayLike): Positions to evaluate, shape (M,), normally in [0, 1].
+            **params (float): Model parameters. "s0" (ALD sticking probability)
+                and "k" (dimensionless dose) are required; "r" (recombination),
+                "d0" (desorption) and "s_CVD" (CVD sticking) default to 0.
 
-        Returns
-        -------
-        xi : np.ndarray
-            Unchanged spatial evaluation points.
-        theta : np.ndarray
-            Interpolated total thickness profile at xi, shape (M,).
+        Returns:
+            tuple[np.ndarray, np.ndarray]: xi as a float array, and the total
+                thickness at xi, shape (M,).
 
-        Examples
-        --------
-        >>> model = PhysicsModel(AR=10)
-        >>> xi, theta = model.evaluate(
-        ...     xi=np.array([0.0, 0.5, 1.0]),
-        ...     s0=0.8,
-        ...     d0=0.01,
-        ...     s_CVD=0.05,
-        ...     k=50.0
-        ... )
-        >>> theta.shape
-        (3,)
+        Raises:
+            KeyError: If "s0" or "k" is missing from params.
+
+        Examples:
+            >>> model = PhysicsModel(AR=10)
+            >>> xi, theta = model.evaluate(
+            ...     xi=np.array([0.0, 0.5, 1.0]),
+            ...     s0=0.8,
+            ...     d0=0.01,
+            ...     s_CVD=0.05,
+            ...     k=50.0,
+            ... )
+            >>> theta.shape
+            (3,)
         """
         xi = np.asarray(xi, dtype=float)
 

@@ -1,24 +1,26 @@
-"""Visualization functions for MCMC results and model comparisons.
+"""Plotting functions for MCMC results, profile fits and model comparisons.
 
-This module provides plotting utilities for analyzing MCMC inference results,
-including posterior distributions, chain traces, model comparisons, and
-profile predictions. Uses Matplotlib with Agg backend for batch compatibility.
+Every public function returns its matplotlib figure, saves it when given a
+save_path and either shows it or closes it. The module does not choose a
+matplotlib backend.
 
-Key Functions:
-  plot_pairwise_posteriors: Posterior joint and marginal distributions
-  plot_chain_traces: MCMC sampler chain traces
-  plot_profile_observations: Coverage profiles with observations/predictions
-  plot_truth_vs_estimate: Parameter estimation accuracy scatter plots
-  plot_bic_comparison: Bayesian Information Criterion model comparison
-  plot_prediction_comparison: Predicted vs observed profiles
-  plot_profile_fit: Single profile fit visualization
+Key functions:
+    plot_pairwise_posteriors: Posterior plot picked by the number of parameters.
+    plot_posterior_2d: Joint KDE density with marginals for two parameters.
+    plot_posterior_3d_fancy: Grid of HPD density panels for 2 or more parameters.
+    plot_chain_traces: MCMC walker traces per parameter.
+    plot_double_exponential_fit: Profile with a fitted double exponential.
+    plot_profile_observations: Observed profiles with optional predictions.
+    plot_prediction_comparison: Model predictions against observed profiles.
+    plot_profile_fit: One profile with optional prediction curves.
+    plot_truth_vs_estimate: True against estimated parameters.
+    plot_bic_comparison: Bar chart of BIC values per model.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-# Use a headless-safe backend so plotting works in tests and batch environments.
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib import gridspec
@@ -29,25 +31,17 @@ from BAPAO.likelihoods import ProfileObservation, coerce_likelihood_term
 
 
 def _finish_figure(fig, *, save_path=None, show_plot=True):
-    """Complete figure rendering with optional save and display.
+    """Save a figure if asked, then show or close it.
 
-    Saves figure to disk if path provided, displays or closes based on
-    show_plot flag, and returns the figure object.
+    Args:
+        fig (matplotlib.figure.Figure): The figure to finish.
+        save_path (str | PathLike | None): File to save to at 300 dpi with a
+            tight bounding box; the file format follows the extension. None
+            skips saving.
+        show_plot (bool): If True, call plt.show(); otherwise close the figure.
 
-    Parameters
-    ----------
-    fig : matplotlib.figure.Figure
-        The figure to finalize.
-    save_path : str or PathLike, optional
-        File path to save figure to (300 DPI PNG). If None, no save.
-    show_plot : bool, optional
-        If True, display figure with plt.show(). If False, close figure.
-        Default True.
-
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The input figure object.
+    Returns:
+        matplotlib.figure.Figure: The same figure.
     """
     if save_path is not None:
         fig.savefig(save_path, dpi=300, bbox_inches="tight")
@@ -68,36 +62,37 @@ def plot_pairwise_posteriors(
     save_path=None,
     show_plot: bool = False,
 ):
-    """Plot MCMC posterior distributions with adaptive visualization.
+    """Plot MCMC posterior samples, choosing the plot by the number of parameters.
 
-    For 1D: histogram. For 2D: KDE contours with marginals. For 3D: corner plot
-    with HPD regions. For 4+D: corner plot with density contours.
+    All axes are in log10 space. With one parameter this draws a histogram of
+    log10 samples. With two it calls plot_posterior_2d, passing results["map"]
+    as the MAP when results is given; without results no MAP is passed and
+    plot_posterior_2d estimates one from a KDE. With three or more it calls
+    plot_posterior_3d_fancy (whose title reads "3D Inference" whatever the
+    number of parameters); no MAP is shown there.
 
-    Can accept either:
-    - Full results dict from run_mcmc() (backward compatible)
-    - Individual samples array and parameter_names
+    Pass either results, or both samples and parameter_names. When results is
+    given, samples and parameter_names are ignored.
 
-    Parameters
-    ----------
-    results : Mapping[str, object], optional
-        MCMC results dict with 'samples' and 'parameter_names'.
-    samples : np.ndarray, optional
-        Posterior samples, shape (n_samples, n_params). Used if results is None.
-    parameter_names : Sequence[str], optional
-        Parameter names. Used if results is None.
-    truths : Mapping[str, float], optional
-        Dictionary mapping parameter names to true values.
-    bins : int, optional
-        Number of histogram bins. Default 50.
-    save_path : str or PathLike, optional
-        File path to save figure.
-    show_plot : bool, optional
-        If True, display figure. Default True.
+    Args:
+        results (Mapping[str, object] | None): MCMC results as returned by
+            run_mcmc, with 'samples' (linear space), optional 'parameter_names'
+            (default p0, p1, ...) and optional 'map'.
+        samples (np.ndarray | None): Posterior samples in linear space, shape
+            (n_samples, n_params). Used only if results is None.
+        parameter_names (Sequence[str] | None): Parameter names, one per column
+            of samples. Used only if results is None.
+        truths (Mapping[str, float] | None): True parameter values in linear
+            space, keyed by parameter name, drawn as red reference marks.
+        bins (int): Number of histogram bins, passed on to the 2D and 3+D plots.
+        save_path (str | PathLike | None): File to save the figure to.
+        show_plot (bool): If True, show the figure; otherwise close it.
 
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The generated posterior plot.
+    Returns:
+        matplotlib.figure.Figure: The posterior plot.
+
+    Raises:
+        ValueError: If results is None and samples or parameter_names is missing.
     """
     # Extract samples and names from either input format
     if results is not None:
@@ -107,13 +102,16 @@ def plot_pairwise_posteriors(
         )
     else:
         if samples is None or parameter_names is None:
-            raise ValueError("Must provide either results dict OR (samples, parameter_names) tuple")
+            raise ValueError(
+                "Must provide either results dict OR (samples, parameter_names) tuple"
+            )
         samples = np.asarray(samples, dtype=float)
         parameter_names = list(parameter_names)
 
     n_params = samples.shape[1]
 
-    # without a results dict there is no MAP; plot_posterior_2d then estimates one from a KDE
+    # without a results dict there is no MAP; plot_posterior_2d then estimates
+    # one from a KDE
     map_array = results.get("map") if results is not None else None
 
     # Adaptive visualization based on parameter count
@@ -125,7 +123,9 @@ def plot_pairwise_posteriors(
         ax.set_xlabel(f"log10({parameter_names[0]})")
         ax.set_ylabel("Count")
         if truths and parameter_names[0] in truths:
-            ax.axvline(np.log10(truths[parameter_names[0]]), color="red", linestyle="--")
+            ax.axvline(
+                np.log10(truths[parameter_names[0]]), color="red", linestyle="--"
+            )
         return _finish_figure(fig, save_path=save_path, show_plot=show_plot)
 
     elif n_params == 2:
@@ -141,24 +141,12 @@ def plot_pairwise_posteriors(
         )
 
     elif n_params >= 3:
-        # Three parameters: corner plot with HPD regions
+        # three or more parameters: grid of HPD density panels
         return plot_posterior_3d_fancy(
             samples,
             parameter_names,
             truths=truths,
             bins=bins,
-            save_path=save_path,
-            show_plot=show_plot,
-        )
-
-    # old backup code for 4+ parameters: corner plot with density contours
-    else:
-        return plot_posterior_corner_density(
-            samples,
-            parameter_names,
-            truths=truths,
-            bins=bins,
-            title=f"Joint Posterior: {n_params}D Inference",
             save_path=save_path,
             show_plot=show_plot,
         )
@@ -172,25 +160,21 @@ def plot_double_exponential_fit(
     save_path=None,
     show_plot: bool = False,
 ):
-    """Plot observed profile with fitted double exponential model.
+    """Plot an observed profile with its fitted double exponential.
 
-    Parameters
-    ----------
-    xi_obs : array-like
-        Normalized depth values.
-    theta_obs : array-like
-        Observed profile thickness values.
-    popt : array-like
-        Optimized parameters for the double exponential model.
-    save_path : str or PathLike, optional
-        Explicit save path override. If provided, overrides output_path.
-    show_plot : bool, optional
-        If True, display plot. Default True.
+    The curve is FitModule.double_exponential(xi_obs, *popt), evaluated at the
+    observed depths only.
 
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The generated figure.
+    Args:
+        xi_obs (np.ndarray): Normalised depths, shape (n_points,).
+        theta_obs (np.ndarray): Observed normalised thickness, shape (n_points,).
+        popt (Sequence[float]): Fitted parameters (A, B) of
+            FitModule.double_exponential.
+        save_path (str | PathLike | None): File to save the figure to.
+        show_plot (bool): If True, show the figure; otherwise close it.
+
+    Returns:
+        matplotlib.figure.Figure: The profile and fit.
     """
 
     fitter = FitModule()
@@ -221,33 +205,29 @@ def plot_profile_observations(
     save_path=None,
     show_plot: bool = True,
 ):
-    """Plot observed coverage profiles with optional truth and predictions.
+    """Plot observed profiles side by side, with optional prediction curves.
 
-    Creates subplots for each profile observation (extracted from likelihood
-    terms). Overlays true physics simulations and model predictions if provided.
+    Each observation is passed through coerce_likelihood_term; only the
+    resulting ProfileObservation terms are plotted, one panel each, titled with
+    the term name (or profile_1, profile_2, ...). Prediction i is drawn on the
+    panel of profile term i.
 
-    Parameters
-    ----------
-    observations : Sequence[object]
-        List of likelihood term objects (ProfileObservation or convertible).
-    truth_profiles : Sequence[Mapping[str, object]], optional
-        List of dicts with 'xi_obs' and 'theta_true' keys for truth curves.
-    predicted_profiles : Sequence[Mapping[str, object]], optional
-        List of dicts with 'xi_obs', 'theta_pred', 'label' for prediction curves.
-    save_path : str or PathLike, optional
-        File path to save figure.
-    show_plot : bool, optional
-        If True, display figure. Default True.
+    Args:
+        observations (Sequence[object]): Likelihood terms, or mappings that
+            coerce_likelihood_term turns into ProfileObservation terms.
+        truth_profiles (Sequence[Mapping[str, object]] | None): Accepted but
+            currently not drawn (the truth overlay is commented out).
+        predicted_profiles (Sequence[Mapping[str, object]] | None): One mapping
+            per profile term, with 'xi_obs', 'theta_pred' and optional 'label'
+            (default "Prediction").
+        save_path (str | PathLike | None): File to save the figure to.
+        show_plot (bool): If True, show the figure; otherwise close it.
 
-    Returns
-    -------
-    matplotlib.figure.Figure
-        Figure with profile subplots.
+    Returns:
+        matplotlib.figure.Figure: One row of profile panels.
 
-    Raises
-    ------
-    ValueError
-        If no ProfileObservation terms found in observations.
+    Raises:
+        ValueError: If observations contain no ProfileObservation terms.
     """
     profile_terms = []
     for observation in observations:
@@ -267,7 +247,12 @@ def plot_profile_observations(
 
         # if truth_profiles is not None and idx < len(truth_profiles):
         #     truth = truth_profiles[idx]
-        #     ax.plot(truth["xi_obs"], truth["theta_true"], label="Physics truth", color="black")
+        #     ax.plot(
+        #         truth["xi_obs"],
+        #         truth["theta_true"],
+        #         label="Physics truth",
+        #         color="black",
+        #     )
 
         if predicted_profiles is not None and idx < len(predicted_profiles):
             pred = predicted_profiles[idx]
@@ -296,33 +281,26 @@ def plot_prediction_comparison(
     save_path=None,
     show_plot: bool = False,
 ):
-    """Plot model predictions against observations using learned parameters.
+    """Plot model predictions at one parameter set against the observed profiles.
 
-    Evaluates a physics/surrogate model at given parameters and plots
-    predictions alongside observations for all profile observations.
+    For every ProfileObservation term (after coerce_likelihood_term; other terms
+    are skipped) the term's parameter transform, if any, is applied to params,
+    and the model is evaluated at the term's depths. The result is drawn by
+    plot_profile_observations, which raises ValueError if there are no profile
+    terms.
 
-    Parameters
-    ----------
-    model : object
-        Physics or surrogate model with evaluate(xi, **params) method.
-    observations : Sequence[object]
-        List of likelihood terms (ProfileObservation or convertible).
-    params : Mapping[str, float]
-        Parameter values for model evaluation (e.g., {'d0': 1.0, 's0': 0.8}).
-    save_path : str or PathLike, optional
-        File path to save figure.
-    show_plot : bool, optional
-        If True, display figure. Default True.
+    Args:
+        model (object): Physics or surrogate model whose evaluate(xi, **params)
+            takes one-element parameter arrays and returns (xi, theta).
+        observations (Sequence[object]): Likelihood terms, or mappings that
+            coerce_likelihood_term turns into ProfileObservation terms.
+        params (Mapping[str, float]): Parameter values in linear space, e.g.
+            {"s0": 0.01, "k": 100.0}.
+        save_path (str | PathLike | None): File to save the figure to.
+        show_plot (bool): If True, show the figure; otherwise close it.
 
-    Returns
-    -------
-    matplotlib.figure.Figure
-        Figure with prediction comparison plots.
-
-    Notes
-    -----
-    If observations have parameter transforms, they are applied before
-    model evaluation.
+    Returns:
+        matplotlib.figure.Figure: One row of profile panels with predictions.
     """
     predicted_profiles = []
     truth_profiles = []
@@ -335,14 +313,18 @@ def plot_prediction_comparison(
         active_params = dict(params)
         if term.transform is not None:
             active_params.update(
-                term.transform({name: np.asarray([value]) for name, value in params.items()})
+                term.transform(
+                    {name: np.asarray([value]) for name, value in params.items()}
+                )
             )
             active_params = {
-                name: float(np.asarray(value).ravel()[0]) for name, value in active_params.items()
+                name: float(np.asarray(value).ravel()[0])
+                for name, value in active_params.items()
             }
 
         _, theta_pred = model.evaluate(
-            term.xi_obs, **{name: np.asarray([value]) for name, value in active_params.items()}
+            term.xi_obs,
+            **{name: np.asarray([value]) for name, value in active_params.items()},
         )
         predicted_profiles.append(
             {
@@ -369,36 +351,30 @@ def plot_truth_vs_estimate(
     save_path=None,
     show_plot: bool = True,
 ):
-    """Plot true vs estimated parameters from inference results.
+    """Plot true against estimated parameter values, one panel per parameter.
 
-    Creates scatter plots in log-log space comparing true parameter values
-    (x-axis) against MAP estimates (y-axis). One subplot per parameter.
-    Red dashed diagonal shows perfect agreement.
+    Each panel is a log-log scatter of the true value (x) against the MAP
+    estimate (y), with a red dashed diagonal for perfect agreement. Values
+    must be positive.
 
-    Parameters
-    ----------
-    rows : Sequence[Mapping[str, object]]
-        List of result dicts with keys '{name}_true' and '{name}_map' for each
-        parameter name.
-    parameter_names : Sequence[str]
-        Parameter names to plot (must exist as keys in rows).
-    save_path : str or PathLike, optional
-        File path to save figure.
-    show_plot : bool, optional
-        If True, display figure. Default True.
+    Args:
+        rows (Sequence[Mapping[str, object]]): One mapping per run, with keys
+            '{name}_true' and '{name}_map' for every name in parameter_names.
+        parameter_names (Sequence[str]): Parameters to plot.
+        save_path (str | PathLike | None): File to save the figure to.
+        show_plot (bool): If True, show the figure; otherwise close it.
 
-    Returns
-    -------
-    matplotlib.figure.Figure
-        Figure with truth vs estimate scatter plots.
+    Returns:
+        matplotlib.figure.Figure: One row of truth-against-estimate panels.
 
-    Examples
-    --------
-    >>> rows = [
-    ...     {'d0_true': 1.0, 'd0_map': 1.05, 's0_true': 0.8, 's0_map': 0.78},
-    ...     {'d0_true': 2.0, 'd0_map': 1.95, 's0_true': 0.6, 's0_map': 0.62}
-    ... ]
-    >>> fig = plot_truth_vs_estimate(rows, parameter_names=['d0', 's0'])  # doctest: +SKIP
+    Examples:
+        >>> rows = [
+        ...     {"d0_true": 1.0, "d0_map": 1.05, "s0_true": 0.8, "s0_map": 0.78},
+        ...     {"d0_true": 2.0, "d0_map": 1.95, "s0_true": 0.6, "s0_map": 0.62},
+        ... ]
+        >>> fig = plot_truth_vs_estimate(
+        ...     rows, parameter_names=["d0", "s0"]
+        ... )  # doctest: +SKIP
     """
     fig, axes = plt.subplots(
         1, len(parameter_names), figsize=(6 * len(parameter_names), 5), squeeze=False
@@ -428,44 +404,39 @@ def plot_chain_traces(
     save_path=None,
     show_plot: bool = False,
 ):
-    """Plot MCMC chain traces (parameter evolution over iterations).
+    """Plot the MCMC walker traces of every parameter over the sampler steps.
 
-    Creates a subplot for each parameter showing all walker traces over
-    MCMC iterations. Useful for diagnosing mixing and convergence.
+    Draws one panel per parameter with all walkers, including the burn-in
+    steps, to check mixing and convergence. The chain is plotted as stored,
+    which run_mcmc keeps in log10 space; the y labels say log10.
 
-    Parameters
-    ----------
-    results : Mapping[str, object]
-        MCMC results dict containing 'sampler' object (from emcee) with
-        get_chain() method, and optionally 'parameter_names'.
-    save_path : str or PathLike, optional
-        File path to save figure.
-    show_plot : bool, optional
-        If True, display figure. Default True.
+    Args:
+        results (Mapping[str, object]): MCMC results as returned by run_mcmc,
+            with 'sampler' (an emcee sampler, or any object whose get_chain()
+            returns shape (n_steps, n_walkers, n_params)) and optional
+            'parameter_names' (default p0, p1, ...).
+        save_path (str | PathLike | None): File to save the figure to.
+        show_plot (bool): If True, show the figure; otherwise close it.
 
-    Returns
-    -------
-    matplotlib.figure.Figure
-        Figure with chain trace subplots.
+    Returns:
+        matplotlib.figure.Figure: One column of trace panels.
 
-    Raises
-    ------
-    ValueError
-        If results dict does not contain a sampler object.
-
-    Notes
-    -----
-    Sampler chains are expected in log10-space and are labeled accordingly.
+    Raises:
+        ValueError: If results has no 'sampler' (or it is None).
     """
     sampler = results.get("sampler")
     if sampler is None:
         raise ValueError("Results do not include a sampler object for trace plotting.")
 
     chain = np.asarray(sampler.get_chain(), dtype=float)
-    param_names = list(results.get("parameter_names", [f"p{i}" for i in range(chain.shape[-1])]))
+    param_names = list(
+        results.get("parameter_names", [f"p{i}" for i in range(chain.shape[-1])])
+    )
     n_params = chain.shape[-1]
 
-    fig, axes = plt.subplots(n_params, 1, figsize=(10, 3 * n_params), squeeze=False, sharex=True)
+    fig, axes = plt.subplots(
+        n_params, 1, figsize=(10, 3 * n_params), squeeze=False, sharex=True
+    )
     steps = np.arange(chain.shape[0])
 
     for index, name in enumerate(param_names):
@@ -485,34 +456,24 @@ def plot_bic_comparison(
     save_path=None,
     show_plot: bool = True,
 ):
-    """Plot Bayesian Information Criterion (BIC) comparison across models.
+    """Plot a bar chart of the Bayesian Information Criterion (BIC) per model.
 
-    Creates a bar chart comparing BIC values for multiple models. Optional
-    delta-BIC values displayed above bars for relative comparisons.
+    Each bar is labelled with its BIC and, when given, its delta BIC. Lower BIC
+    is better. Bars are coloured steelblue, indianred and darkseagreen, cycling
+    after three models.
 
-    Parameters
-    ----------
-    rows : Sequence[Mapping[str, object]]
-        List of dicts with 'bic' key and optional 'label', 'name', 'delta_bic'.
-    save_path : str or PathLike, optional
-        File path to save figure.
-    show_plot : bool, optional
-        If True, display figure. Default True.
+    Args:
+        rows (Sequence[Mapping[str, object]]): One mapping per model, with
+            'bic' and optional 'label' (else 'name', else model_1, model_2,
+            ...) and 'delta_bic'.
+        save_path (str | PathLike | None): File to save the figure to.
+        show_plot (bool): If True, show the figure; otherwise close it.
 
-    Returns
-    -------
-    matplotlib.figure.Figure
-        Figure with BIC comparison bar chart.
+    Returns:
+        matplotlib.figure.Figure: The BIC bar chart.
 
-    Raises
-    ------
-    ValueError
-        If rows is empty.
-
-    Notes
-    -----
-    Lower BIC is better. If 'label' or 'name' keys missing, defaults to
-    'model_N' format.
+    Raises:
+        ValueError: If rows is empty.
     """
     if not rows:
         raise ValueError("At least one comparison row is required.")
@@ -526,13 +487,15 @@ def plot_bic_comparison(
 
     fig, ax = plt.subplots(figsize=(8, 5))
     bars = ax.bar(
-        labels, bic_values, color=["steelblue", "indianred", "darkseagreen"][: len(labels)]
+        labels,
+        bic_values,
+        color=["steelblue", "indianred", "darkseagreen"][: len(labels)],
     )
     ax.set_ylabel("BIC")
     ax.set_title("Model Comparison by BIC")
     ax.grid(True, axis="y", alpha=0.2)
 
-    for bar, bic_value, delta in zip(bars, bic_values, delta_values):
+    for bar, bic_value, delta in zip(bars, bic_values, delta_values, strict=True):
         label = f"{bic_value:.2f}"
         if delta is not None:
             label = f"{label}\nΔ={float(delta):.2f}"
@@ -558,39 +521,27 @@ def plot_profile_fit(
     save_path=None,
     show_plot: bool = True,
 ):
-    """Plot a single coverage profile with optional model predictions.
+    """Plot one observed profile with optional prediction curves.
 
-    Scatter plot of observed coverage (theta_obs) vs normalized depth (xi_obs),
-    overlaid with optional prediction curves. Used for individual profile
-    visualization and publication-quality figures.
+    Args:
+        xi_obs (np.ndarray): Normalised depths, shape (n_points,).
+        theta_obs (np.ndarray): Observed normalised thickness, shape (n_points,).
+        predictions (Sequence[Mapping[str, object]] | None): Curves to overlay,
+            each with 'xi_obs' and 'theta_pred', plus optional 'label' (default
+            "Prediction"), 'linewidth' (default 2.0), 'linestyle' (default "-")
+            and 'color' (default: the next colour in the cycle).
+        title (str | None): Plot title; None or an empty string gives no title.
+        save_path (str | PathLike | None): File to save the figure to.
+        show_plot (bool): If True, show the figure; otherwise close it.
 
-    Parameters
-    ----------
-    xi_obs : array-like
-        Normalized depth points, shape (N,), values in [0, 1].
-    theta_obs : array-like
-        Observed coverage values, shape (N,), values in [0, 1].
-    predictions : Sequence[Mapping[str, object]], optional
-        List of dicts with keys: 'xi_obs', 'theta_pred', 'label', optionally
-        'linewidth' (default 2.0), 'linestyle' (default '-'), 'color'.
-    title : str, optional
-        Plot title. If None, no title shown.
-    save_path : str or PathLike, optional
-        File path to save figure.
-    show_plot : bool, optional
-        If True, display figure. Default True.
+    Returns:
+        matplotlib.figure.Figure: The profile figure.
 
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The profile fit figure.
-
-    Examples
-    --------
-    >>> xi = np.linspace(0, 1, 100)
-    >>> theta = 0.5 * xi
-    >>> predictions = [{'xi_obs': xi, 'theta_pred': 0.48*xi, 'label': 'Model'}]
-    >>> fig = plot_profile_fit(xi, theta, predictions=predictions)  # doctest: +SKIP
+    Examples:
+        >>> xi = np.linspace(0, 1, 100)
+        >>> theta = 0.5 * xi
+        >>> predictions = [{"xi_obs": xi, "theta_pred": 0.48 * xi, "label": "Model"}]
+        >>> fig = plot_profile_fit(xi, theta, predictions=predictions)  # doctest: +SKIP
     """
     fig, ax = plt.subplots(figsize=(7, 4.5))
     ax.scatter(xi_obs, theta_obs, label="Observed", color="black", s=18, alpha=0.8)
@@ -626,30 +577,31 @@ def plot_posterior_2d(
     save_path=None,
     show_plot: bool = True,
 ):
-    """Plot 2D posterior with KDE contours and marginal distributions.
+    """Plot a two-parameter posterior as a joint KDE density with marginals.
 
-    Creates a 2x2 grid with joint KDE density plot and marginal histograms
-    for a 2-parameter posterior. Uses GridSpec to align axes properly.
+    Everything is drawn in log10 space: filled KDE contours of the joint
+    density, with histograms of each marginal above and to the right. The MAP
+    is marked with an orange dot: map_array if given, otherwise the sample with
+    the highest KDE density (the median if the KDE fails, e.g. for identical
+    samples).
 
-    Parameters
-    ----------
-    samples : np.ndarray
-        Posterior samples, shape (n_samples, 2), in linear space.
-    parameter_names : Sequence[str]
-        Names of the two parameters.
-    truths : Mapping[str, float], optional
-        True parameter values for reference markers.
-    bins : int, optional
-        Number of histogram bins. Default 120.
-    save_path : str or PathLike, optional
-        File path to save figure.
-    show_plot : bool, optional
-        If True, display figure. Default True.
+    Args:
+        samples (np.ndarray): Posterior samples in linear space, shape
+            (n_samples, 2).
+        parameter_names (Sequence[str]): Names of the two parameters.
+        truths (Mapping[str, float] | None): True values in linear space, keyed
+            by parameter name; a red star is drawn only if both are present.
+        map_array (np.ndarray | None): MAP estimate in linear space; its first
+            two entries are used.
+        bins (int): Number of bins in each marginal histogram.
+        save_path (str | PathLike | None): File to save the figure to.
+        show_plot (bool): If True, show the figure; otherwise close it.
 
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The generated 2D posterior plot.
+    Returns:
+        matplotlib.figure.Figure: The joint and marginal posterior plot.
+
+    Raises:
+        ValueError: If samples does not have exactly two columns.
     """
     samples = np.asarray(samples, dtype=float)
     if samples.shape[1] != 2:
@@ -660,7 +612,7 @@ def plot_posterior_2d(
     log_x = log_samples[:, 0]
     log_y = log_samples[:, 1]
 
-    # Find MAP (argmax of density approximation)
+    # MAP: the given one, else the sample with the highest KDE density
     if map_array is not None:
         map_log_x, map_log_y = (
             np.log10(np.maximum(map_array[0], 1e-12)),
@@ -673,12 +625,21 @@ def plot_posterior_2d(
             density_at_samples = kde(sample_points)
             map_idx = np.argmax(density_at_samples)
             map_log_x, map_log_y = log_x[map_idx], log_y[map_idx]
-        except Exception:
+        # a singular covariance (e.g. identical samples) makes the KDE fail
+        except (np.linalg.LinAlgError, ValueError):
             # Fallback if KDE fails
             map_log_x, map_log_y = np.median(log_x), np.median(log_y)
 
     # Construct grid for KDE visualization
     def get_padded_lims(data):
+        """Return axis limits padded by 10% of the data range on each side.
+
+        Args:
+            data (np.ndarray): Values to span.
+
+        Returns:
+            list[float]: The lower and upper limit.
+        """
         vmin, vmax = np.min(data), np.max(data)
         rng = vmax - vmin
         return [vmin - 0.1 * rng, vmax + 0.1 * rng]
@@ -693,7 +654,7 @@ def plot_posterior_2d(
     try:
         kde = gaussian_kde(np.vstack([log_x, log_y]))
         Z = kde(np.vstack([X.ravel(), Y.ravel()])).reshape(X.shape)
-    except Exception:
+    except (np.linalg.LinAlgError, ValueError):
         Z = np.ones_like(X)  # Fallback uniform contours
 
     # Create figure with GridSpec layout
@@ -721,14 +682,21 @@ def plot_posterior_2d(
         p0_true = truths.get(parameter_names[0])
         p1_true = truths.get(parameter_names[1])
         if p0_true is not None and p1_true is not None:
-            ax_joint.plot(np.log10(p0_true), np.log10(p1_true), "r*", markersize=12, label="True")
+            ax_joint.plot(
+                np.log10(p0_true), np.log10(p1_true), "r*", markersize=12, label="True"
+            )
 
     ax_joint.legend(loc="upper right")
 
     # Marginal histograms
     ax_hist_x.hist(log_x, bins=bins, color="gray", edgecolor="black", density=True)
     ax_hist_y.hist(
-        log_y, bins=bins, orientation="horizontal", color="gray", edgecolor="black", density=True
+        log_y,
+        bins=bins,
+        orientation="horizontal",
+        color="gray",
+        edgecolor="black",
+        density=True,
     )
 
     # Hide redundant labels
@@ -750,31 +718,29 @@ def plot_posterior_3d_fancy(
     save_path=None,
     show_plot: bool = True,
 ):
-    """Plot 3D posterior with 2D density contours and HPD regions.
+    """Plot a posterior as a grid of 2D density panels with HPD contours.
 
-    Creates a 3x3 corner plot with 2D density contours and HPD (Highest Posterior
-    Density) regions highlighted at 68% and 95% confidence levels. Diagonal shows
-    marginal histograms.
+    Draws an n_params x n_params grid in log10 space. The diagonal holds the
+    marginal histograms. Every off-diagonal panel (both triangles, so each pair
+    appears twice, mirrored) shows the 2D histogram density with its 68% and 95%
+    highest posterior density (HPD) contours. Used by plot_pairwise_posteriors
+    for three or more parameters; it also works for two. The title reads
+    "Joint Posterior: 3D Inference" whatever the number of parameters.
 
-    Parameters
-    ----------
-    samples : np.ndarray
-        Posterior samples, shape (n_samples, 3), in linear space.
-    parameter_names : Sequence[str]
-        Names of the three parameters.
-    truths : Mapping[str, float], optional
-        True parameter values for reference markers.
-    bins : int, optional
-        Number of histogram bins. Default 60.
-    save_path : str or PathLike, optional
-        File path to save figure.
-    show_plot : bool, optional
-        If True, display figure. Default True.
+    Args:
+        samples (np.ndarray): Posterior samples in linear space, shape
+            (n_samples, n_params) with n_params >= 2.
+        parameter_names (Sequence[str]): Parameter names, one per column.
+        truths (Mapping[str, float] | None): True values in linear space, keyed
+            by parameter name, drawn as red lines on the diagonal and red dots
+            on panels where both values are present.
+        bins (int): Number of bins per axis, for both the marginal histograms
+            and the 2D histograms.
+        save_path (str | PathLike | None): File to save the figure to.
+        show_plot (bool): If True, show the figure; otherwise close it.
 
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The generated 3D posterior plot.
+    Returns:
+        matplotlib.figure.Figure: The grid of posterior panels.
     """
     samples = np.asarray(samples, dtype=float)
     dimensions = samples.shape[1]
@@ -788,7 +754,16 @@ def plot_posterior_3d_fancy(
     fig.suptitle("Joint Posterior: 3D Inference", fontsize=16, fontweight="bold")
 
     def plot_2d_density(ax, xlog, ylog):
-        """Helper to create 2D density plot with HPD contours."""
+        """Draw a 2D histogram density with 68% and 95% HPD contours.
+
+        The 68% contour is solid navy, the 95% contour dashed black. Nothing is
+        drawn if the histogram is empty.
+
+        Args:
+            ax (matplotlib.axes.Axes): Panel to draw on.
+            xlog (np.ndarray): log10 values for the x axis.
+            ylog (np.ndarray): log10 values for the y axis.
+        """
         H, xedges, yedges = np.histogram2d(xlog, ylog, bins=bins)
         H = H.T
 
@@ -814,7 +789,15 @@ def plot_posterior_3d_fancy(
         ax.contourf(X, Y, H_norm, levels=40, cmap="Blues")
 
         # HPD contours
-        ax.contour(X, Y, H_norm, levels=[level_95], colors="black", linewidths=2.0, linestyles="--")
+        ax.contour(
+            X,
+            Y,
+            H_norm,
+            levels=[level_95],
+            colors="black",
+            linewidths=2.0,
+            linestyles="--",
+        )
         ax.contour(X, Y, H_norm, levels=[level_68], colors="navy", linewidths=3.0)
 
         ax.set_xlim(xlog.min(), xlog.max())
@@ -835,7 +818,10 @@ def plot_posterior_3d_fancy(
         # True lines
         if truths is not None and parameter_names[i] in truths:
             ax.axvline(
-                np.log10(truths[parameter_names[i]]), color="red", linestyle="--", linewidth=2
+                np.log10(truths[parameter_names[i]]),
+                color="red",
+                linestyle="--",
+                linewidth=2,
             )
 
     # Off-diagonal: 2D density plots
@@ -871,147 +857,17 @@ def plot_posterior_3d_fancy(
     if truths is not None:
         legend_elements.append(
             Line2D(
-                [0], [0], marker="o", color="w", markerfacecolor="red", markersize=6, label="True"
+                [0],
+                [0],
+                marker="o",
+                color="w",
+                markerfacecolor="red",
+                markersize=6,
+                label="True",
             )
         )
 
     fig.legend(handles=legend_elements, loc="upper right", fontsize=10)
     fig.tight_layout(rect=[0, 0, 1, 0.98])
 
-    return _finish_figure(fig, save_path=save_path, show_plot=show_plot)
-
-
-def plot_posterior_corner_density(
-    samples: np.ndarray,
-    parameter_names: Sequence[str],
-    *,
-    truths: Mapping[str, float] | None = None,
-    bins: int = 60,
-    title: str | None = None,
-    save_path=None,
-    show_plot: bool = True,
-):
-    """Plot a corner posterior with density contours for all parameter pairs.
-
-    Creates an N x N corner figure for N>=3 parameters. Diagonal cells show
-    marginal histograms and off-diagonal cells show 2D density contours with
-    HPD regions.
-
-    Parameters
-    ----------
-    samples : np.ndarray
-        Posterior samples, shape (n_samples, n_params), in linear space.
-    parameter_names : Sequence[str]
-        Names of the parameters.
-    truths : Mapping[str, float], optional
-        True parameter values for reference markers.
-    bins : int, optional
-        Number of histogram bins for marginals and density grids.
-    title : str, optional
-        Optional suptitle for the figure.
-    save_path : str or PathLike, optional
-        File path to save figure.
-    show_plot : bool, optional
-        If True, display figure. Default True.
-
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The generated posterior corner plot.
-    """
-    samples = np.asarray(samples, dtype=float)
-    n_params = samples.shape[1]
-    if n_params < 3:
-        raise ValueError(
-            f"plot_posterior_corner_density requires at least 3 parameters, got {n_params}"
-        )
-
-    log_samples = np.log10(np.maximum(samples, 1e-12))
-    param_labels = [f"log₁₀({name})" for name in parameter_names]
-
-    fig, axes = plt.subplots(
-        n_params, n_params, figsize=(4 * n_params, 4 * n_params), squeeze=False
-    )
-    if title is not None:
-        fig.suptitle(title, fontsize=16, fontweight="bold")
-
-    def plot_2d_density(ax, xlog, ylog):
-        H, xedges, yedges = np.histogram2d(xlog, ylog, bins=bins)
-        H = H.T
-
-        if H.sum() == 0:
-            return
-
-        H_norm = H / H.sum()
-        xcent = 0.5 * (xedges[:-1] + xedges[1:])
-        ycent = 0.5 * (yedges[:-1] + yedges[1:])
-        X, Y = np.meshgrid(xcent, ycent)
-
-        Hflat = H_norm.flatten()
-        idx = np.argsort(Hflat)[::-1]
-        Hsorted = Hflat[idx]
-        cumsum = np.cumsum(Hsorted)
-
-        level_68 = Hsorted[np.searchsorted(cumsum, 0.68)] if len(Hsorted) > 0 else 0
-        level_95 = Hsorted[np.searchsorted(cumsum, 0.95)] if len(Hsorted) > 0 else 0
-
-        ax.contourf(X, Y, H_norm, levels=40, cmap="Blues")
-        if level_95 > 0:
-            ax.contour(
-                X, Y, H_norm, levels=[level_95], colors="black", linewidths=1.5, linestyles="--"
-            )
-        if level_68 > 0:
-            ax.contour(X, Y, H_norm, levels=[level_68], colors="navy", linewidths=2.0)
-
-        ax.set_xlim(xlog.min(), xlog.max())
-        ax.set_ylim(ylog.min(), ylog.max())
-
-    for i in range(n_params):
-        for j in range(n_params):
-            ax = axes[i, j]
-            if i == j:
-                ax.hist(log_samples[:, j], bins=bins, color="steelblue", edgecolor="black")
-                if truths is not None and parameter_names[j] in truths:
-                    ax.axvline(np.log10(truths[parameter_names[j]]), color="red", linestyle="--")
-            else:
-                plot_2d_density(ax, log_samples[:, j], log_samples[:, i])
-                if (
-                    truths is not None
-                    and parameter_names[j] in truths
-                    and parameter_names[i] in truths
-                ):
-                    ax.plot(
-                        np.log10(truths[parameter_names[j]]),
-                        np.log10(truths[parameter_names[i]]),
-                        "o",
-                        color="red",
-                    )
-
-            if i < n_params - 1:
-                ax.set_xticklabels([])
-                ax.tick_params(labelbottom=False)
-            else:
-                ax.set_xlabel(param_labels[j])
-
-            if j > 0:
-                ax.set_yticklabels([])
-                ax.tick_params(labelleft=False)
-            else:
-                ax.set_ylabel(param_labels[i])
-
-    from matplotlib.lines import Line2D
-
-    legend_elements = [
-        Line2D([0], [0], color="navy", lw=3, label="68% HPD"),
-        Line2D([0], [0], color="black", lw=1.5, linestyle="--", label="95% HPD"),
-    ]
-    if truths is not None:
-        legend_elements.append(
-            Line2D(
-                [0], [0], marker="o", color="w", markerfacecolor="red", markersize=6, label="True"
-            )
-        )
-
-    fig.legend(handles=legend_elements, loc="upper right", fontsize=10)
-    fig.tight_layout(rect=[0, 0, 1, 0.96])
     return _finish_figure(fig, save_path=save_path, show_plot=show_plot)

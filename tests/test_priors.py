@@ -5,7 +5,8 @@ import unittest
 import numpy as np
 from scipy.stats import norm
 
-from BAPAO.priors import DoubleExpPrior, GaussianPrior, UniformPrior, coerce_prior_term
+from BAPAO.parameters import S0_SLOPE_FACTOR
+from BAPAO.priors import DoubleExpPrior, GaussianPrior, UniformPrior
 
 RANDOM_STATE = 42
 N_WALKERS = 8
@@ -15,11 +16,12 @@ def make_batch(rng: np.random.Generator, names: list[str]) -> dict[str, np.ndarr
     """Draw a random positive parameter batch.
 
     Args:
-        rng: Random generator used to draw the values.
-        names: Parameter names to include.
+        rng (np.random.Generator): Random generator used to draw the values.
+        names (list[str]): Parameter names to include.
 
     Returns:
-        Mapping of parameter name to an array of shape (N_WALKERS,).
+        dict[str, np.ndarray]: Mapping of parameter name to an array of shape
+            (N_WALKERS,).
     """
     return {name: rng.uniform(1e-3, 1.0, N_WALKERS) for name in names}
 
@@ -36,7 +38,9 @@ class TestUniformPrior(unittest.TestCase):
     def test_ignores_parameter_values(self):
         """Values far outside any plausible range still give zero."""
         params = {"s0": np.array([-1e9, 0.0, 1e9])}
-        np.testing.assert_array_equal(UniformPrior().log_prior_vectorized(params), np.zeros(3))
+        np.testing.assert_array_equal(
+            UniformPrior().log_prior_vectorized(params), np.zeros(3)
+        )
 
     def test_summary(self):
         """The summary identifies the prior kind."""
@@ -62,19 +66,25 @@ class TestGaussianPrior(unittest.TestCase):
         means = {"s0": 0.3, "k": 0.6}
         sigmas = {"s0": 0.05, "k": 0.2}
         prior = GaussianPrior(means=means, sigmas=sigmas)
-        expected = sum(norm.logpdf(self.params[n], loc=means[n], scale=sigmas[n]) for n in means)
+        expected = sum(
+            norm.logpdf(self.params[n], loc=means[n], scale=sigmas[n]) for n in means
+        )
         np.testing.assert_allclose(prior.log_prior_vectorized(self.params), expected)
 
     def test_ignores_parameters_not_in_batch(self):
         """Priors on absent parameters contribute nothing."""
-        prior = GaussianPrior(means={"s0": 0.3, "r": 1e-4}, sigmas={"s0": 0.05, "r": 1e-5})
+        prior = GaussianPrior(
+            means={"s0": 0.3, "r": 1e-4}, sigmas={"s0": 0.05, "r": 1e-5}
+        )
         expected = norm.logpdf(self.params["s0"], loc=0.3, scale=0.05)
         np.testing.assert_allclose(prior.log_prior_vectorized(self.params), expected)
 
     def test_only_absent_parameters_gives_zeros(self):
         """If no prior parameter is present the result is all zeros."""
         prior = GaussianPrior(means={"r": 1e-4}, sigmas={"r": 1e-5})
-        np.testing.assert_array_equal(prior.log_prior_vectorized(self.params), np.zeros(N_WALKERS))
+        np.testing.assert_array_equal(
+            prior.log_prior_vectorized(self.params), np.zeros(N_WALKERS)
+        )
 
     def test_peak_is_at_mean(self):
         """The log-density is highest at the mean."""
@@ -93,7 +103,10 @@ class TestGaussianPrior(unittest.TestCase):
     def test_non_positive_sigma_raises(self):
         """Zero or negative widths are rejected."""
         for sigma in (0.0, -0.1):
-            with self.subTest(sigma=sigma), self.assertRaisesRegex(ValueError, "positive"):
+            with (
+                self.subTest(sigma=sigma),
+                self.assertRaisesRegex(ValueError, "positive"),
+            ):
                 GaussianPrior(means={"s0": 0.1}, sigmas={"s0": sigma})
 
     def test_summary(self):
@@ -116,10 +129,10 @@ class TestDoubleExpPrior(unittest.TestCase):
         self.D = (4.0 / 3.0) * self.C**2 * self.ASPECT_RATIO**-2
 
     def test_zero_on_the_double_exponential_line(self):
-        """The prior is maximal (zero) where 0.79*s0 + r == D."""
+        """The prior is maximal (zero) where 0.8*s0 + r == D."""
         prior = DoubleExpPrior(c=self.C, aspect_ratio=self.ASPECT_RATIO)
         s0 = np.array([1e-4, 5e-4, 1e-3])
-        r = self.D - 0.79 * s0
+        r = self.D - S0_SLOPE_FACTOR * s0
         result = prior.log_prior_vectorized({"s0": s0, "k": np.ones(3), "r": r})
         np.testing.assert_allclose(result, np.zeros(3), atol=1e-12)
 
@@ -128,7 +141,7 @@ class TestDoubleExpPrior(unittest.TestCase):
         prior = DoubleExpPrior(c=self.C, aspect_ratio=self.ASPECT_RATIO)
         s0 = np.array([1e-4, 1e-4])
         offset = 0.5 * self.D
-        r = self.D - 0.79 * s0 + np.array([offset, -offset])
+        r = self.D - S0_SLOPE_FACTOR * s0 + np.array([offset, -offset])
         result = prior.log_prior_vectorized({"s0": s0, "r": r})
         np.testing.assert_allclose(result, [-0.5, -0.5])
 
@@ -138,14 +151,15 @@ class TestDoubleExpPrior(unittest.TestCase):
         prior = DoubleExpPrior(c=self.C, aspect_ratio=self.ASPECT_RATIO, sigma_D=sigma)
         s0 = np.array([1e-4, 2e-4, 3e-4])
         r = np.array([1e-4, 5e-4, 2e-3])
-        combination = 0.79 * s0 + r
+        combination = S0_SLOPE_FACTOR * s0 + r
         expected = -((combination - self.D) ** 2) / (2.0 * sigma**2)
         result = prior.log_prior_vectorized({"s0": s0, "r": r})
         np.testing.assert_allclose(result, expected)
         # equivalent to an unnormalised gaussian log-density
         np.testing.assert_allclose(
             result - result[0],
-            norm.logpdf(combination, self.D, sigma) - norm.logpdf(combination[0], self.D, sigma),
+            norm.logpdf(combination, self.D, sigma)
+            - norm.logpdf(combination[0], self.D, sigma),
         )
 
     def test_default_aspect_ratio(self):
@@ -170,45 +184,6 @@ class TestDoubleExpPrior(unittest.TestCase):
         self.assertEqual(summary["kind"], "double_exp")
         self.assertAlmostEqual(summary["D"], self.D)
         self.assertIsNone(summary["sigma_D"])
-
-
-class TestCoercePriorTerm(unittest.TestCase):
-    """Tests for ``coerce_prior_term``."""
-
-    def test_none_becomes_uniform_prior(self):
-        """None maps to a flat prior."""
-        self.assertIsInstance(coerce_prior_term(None), UniformPrior)
-
-    def test_prior_objects_are_returned_unchanged(self):
-        """Objects with log_prior_vectorized are passed through."""
-        prior = GaussianPrior(means={"s0": 0.1}, sigmas={"s0": 0.01})
-        self.assertIs(coerce_prior_term(prior), prior)
-
-    def test_duck_typed_prior_is_accepted(self):
-        """Any object exposing log_prior_vectorized counts as a prior."""
-
-        class CustomPrior:
-            """Minimal duck-typed prior."""
-
-            def log_prior_vectorized(self, params: dict[str, np.ndarray]) -> np.ndarray:
-                """Return zeros.
-
-                Args:
-                    params: Parameter batch.
-
-                Returns:
-                    Zero log-prior per walker.
-                """
-                return np.zeros(len(params["s0"]))
-
-        custom = CustomPrior()
-        self.assertIs(coerce_prior_term(custom), custom)
-
-    def test_invalid_objects_raise(self):
-        """Objects without log_prior_vectorized are rejected."""
-        for bad in ({"kind": "gaussian"}, "uniform", 1.0):
-            with self.subTest(bad=bad), self.assertRaises(TypeError):
-                coerce_prior_term(bad)
 
 
 if __name__ == "__main__":

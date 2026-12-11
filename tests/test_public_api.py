@@ -37,9 +37,11 @@ class TestPublicApi(unittest.TestCase):
         self.assertIs(BAPAO.build_surrogate, registry.build_surrogate)
 
     def test_import_sets_float32_dtype_policy(self):
-        """Importing BAPAO sets the global keras dtype policy to float32 (import side effect)."""
+        """Importing BAPAO sets the global keras dtype policy to float32."""
         # set by BAPAO.architectures at import time; the CVD surrogates need float32
-        self.assertEqual(keras.mixed_precision.global_policy().name, EXPECTED_DTYPE_POLICY)
+        self.assertEqual(
+            keras.mixed_precision.global_policy().name, EXPECTED_DTYPE_POLICY
+        )
 
 
 if __name__ == "__main__":

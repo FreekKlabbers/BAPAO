@@ -1,8 +1,8 @@
 """Smoke tests for the plotting helpers in BAPAO.plotting.
 
-Each public plot function must return a Figure, write a non-empty PNG when given a save path and
-close its figure when show_plot is False. Sample counts and bins are kept small because the
-figures are saved at 300 dpi.
+Each public plot function must return a Figure, write a non-empty PNG when given a save
+path and close its figure when show_plot is False. Sample counts and bins are kept small
+because the figures are saved at 300 dpi.
 """
 
 import matplotlib
@@ -22,13 +22,13 @@ from matplotlib.figure import Figure
 
 from BAPAO.fitter import ALDType, FitModule, ModelType
 from BAPAO.likelihoods import GaussianObservation
+from BAPAO.parameters import S0_SLOPE_FACTOR
 from BAPAO.plotting import (
     plot_bic_comparison,
     plot_chain_traces,
     plot_double_exponential_fit,
     plot_pairwise_posteriors,
     plot_posterior_2d,
-    plot_posterior_corner_density,
     plot_prediction_comparison,
     plot_profile_fit,
     plot_profile_observations,
@@ -55,15 +55,17 @@ def gaussian_log_samples(n_params: int, seed: int = RANDOM_STATE) -> np.ndarray:
     """Draw linear-space samples whose log10 values are independent Gaussians.
 
     Args:
-        n_params: Number of parameters (columns) to draw.
-        seed: Seed for the generator.
+        n_params (int): Number of parameters (columns) to draw.
+        seed (int): Seed for the generator.
 
     Returns:
-        Array of shape (N_SAMPLES, n_params) in linear space.
+        np.ndarray: Array of shape (N_SAMPLES, n_params) in linear space.
     """
     rng = np.random.default_rng(seed)
     log_samples = rng.normal(
-        PARAMETER_LOG_MEANS[:n_params], PARAMETER_LOG_STDS[:n_params], (N_SAMPLES, n_params)
+        PARAMETER_LOG_MEANS[:n_params],
+        PARAMETER_LOG_STDS[:n_params],
+        (N_SAMPLES, n_params),
     )
     return 10**log_samples
 
@@ -72,10 +74,10 @@ def results_for(n_params: int) -> dict[str, object]:
     """Build a minimal run_mcmc-style results dictionary.
 
     Args:
-        n_params: Number of sampled parameters.
+        n_params (int): Number of sampled parameters.
 
     Returns:
-        Dictionary with 'samples', 'parameter_names' and 'map'.
+        dict[str, object]: Dictionary with 'samples', 'parameter_names' and 'map'.
     """
     samples = gaussian_log_samples(n_params)
     return {
@@ -85,19 +87,21 @@ def results_for(n_params: int) -> dict[str, object]:
     }
 
 
-def thermal_profile(xi: np.ndarray, s0: float = TRUE_S0, k: float = TRUE_K) -> np.ndarray:
+def thermal_profile(
+    xi: np.ndarray, s0: float = TRUE_S0, k: float = TRUE_K
+) -> np.ndarray:
     """Evaluate the thermal double-exponential profile for a single parameter set.
 
     Args:
-        xi: Normalised depths.
-        s0: Sticking probability.
-        k: Dimensionless dose.
+        xi (np.ndarray): Normalised depths.
+        s0 (float): Sticking probability.
+        k (float): Dimensionless dose.
 
     Returns:
-        Coverage at each depth.
+        np.ndarray: Coverage at each depth.
     """
     amplitude = 0.75 * ASPECT_RATIO**2 * s0 * k
-    slope = ASPECT_RATIO * np.sqrt(0.75 * 0.79 * s0)
+    slope = ASPECT_RATIO * np.sqrt(0.75 * S0_SLOPE_FACTOR * s0)
     return 1.0 - np.exp(-amplitude * np.exp(-slope * xi))
 
 
@@ -105,10 +109,10 @@ def noisy_profile(seed: int = RANDOM_STATE) -> tuple[np.ndarray, np.ndarray]:
     """Generate a noisy synthetic thermal profile.
 
     Args:
-        seed: Seed for the noise generator.
+        seed (int): Seed for the noise generator.
 
     Returns:
-        Tuple of depths and noisy coverage.
+        tuple[np.ndarray, np.ndarray]: The depths and the noisy coverage.
     """
     rng = np.random.default_rng(seed)
     xi = np.linspace(0.0, 1.0, N_XI)
@@ -116,23 +120,32 @@ def noisy_profile(seed: int = RANDOM_STATE) -> tuple[np.ndarray, np.ndarray]:
 
 
 class FakeModel:
-    """Analytic model exposing evaluate(xi, **params) and recording the parameters it saw."""
+    """Analytic model exposing evaluate(xi, **params).
+
+    It records the parameters of every call.
+    """
 
     def __init__(self):
         """Initialise the call log."""
         self.calls: list[dict[str, float]] = []
 
-    def evaluate(self, xi: np.ndarray, **params: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def evaluate(
+        self, xi: np.ndarray, **params: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
         """Evaluate the analytic profile for a single walker.
 
         Args:
-            xi: Normalised depths.
-            **params: One-element parameter arrays; 's0' and 'k' are used.
+            xi (np.ndarray): Normalised depths.
+            **params (np.ndarray): One-element parameter arrays; 's0' and 'k' are
+                used.
 
         Returns:
-            Tuple of depths and predicted coverage of shape (1, n).
+            tuple[np.ndarray, np.ndarray]: The depths and the predicted coverage of
+                shape (1, n).
         """
-        values = {name: float(np.asarray(value).ravel()[0]) for name, value in params.items()}
+        values = {
+            name: float(np.asarray(value).ravel()[0]) for name, value in params.items()
+        }
         self.calls.append(values)
         xi = np.asarray(xi, dtype=float)
         return xi, thermal_profile(xi, values["s0"], values["k"])[np.newaxis, :]
@@ -145,12 +158,16 @@ class ChainStub:
         """Store the chain.
 
         Args:
-            chain: Array of shape (n_steps, n_walkers, n_params).
+            chain (np.ndarray): Array of shape (n_steps, n_walkers, n_params).
         """
         self.chain = chain
 
     def get_chain(self) -> np.ndarray:
-        """Return the stored chain."""
+        """Return the stored chain.
+
+        Returns:
+            np.ndarray: The chain of shape (n_steps, n_walkers, n_params).
+        """
         return self.chain
 
 
@@ -158,11 +175,13 @@ class PlottingTestCase(unittest.TestCase):
     """Base class providing a temporary directory and figure bookkeeping."""
 
     def setUp(self):
-        """Close stray figures, silence layout warnings and create a temporary directory."""
+        """Close stray figures, mute layout warnings and create a temp directory."""
         plt.close("all")
         # the 2d posterior grid is not tight_layout compatible, which is cosmetic only
         self.enterContext(warnings.catch_warnings())
-        warnings.filterwarnings("ignore", message="This figure includes Axes", category=UserWarning)
+        warnings.filterwarnings(
+            "ignore", message="This figure includes Axes", category=UserWarning
+        )
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp_dir = Path(self._tmp.name)
 
@@ -171,16 +190,19 @@ class PlottingTestCase(unittest.TestCase):
         plt.close("all")
         self._tmp.cleanup()
 
-    def assert_plot_saved(self, plot: Callable[..., object], name: str, **kwargs: object):
-        """Call a plot function and check its return value, saved file and figure cleanup.
+    def assert_plot_saved(
+        self, plot: Callable[..., object], name: str, **kwargs: object
+    ):
+        """Call a plot function and check its return value, PNG file and cleanup.
 
         Args:
-            plot: Plot function accepting save_path and show_plot keywords.
-            name: File name stem for the PNG.
-            **kwargs: Forwarded to the plot function.
+            plot (Callable[..., object]): Plot function accepting save_path and
+                show_plot keywords.
+            name (str): File name stem for the PNG.
+            **kwargs (object): Forwarded to the plot function.
 
         Returns:
-            The figure returned by the plot function.
+            Figure: The figure returned by the plot function.
         """
         save_path = self.tmp_dir / f"{name}.png"
         fig = plot(save_path=save_path, show_plot=False, **kwargs)
@@ -195,11 +217,12 @@ class PlottingTestCase(unittest.TestCase):
         """Call a plot function without a save path and check nothing is written.
 
         Args:
-            plot: Plot function accepting save_path and show_plot keywords.
-            **kwargs: Forwarded to the plot function.
+            plot (Callable[..., object]): Plot function accepting save_path and
+                show_plot keywords.
+            **kwargs (object): Forwarded to the plot function.
 
         Returns:
-            The figure returned by the plot function.
+            Figure: The figure returned by the plot function.
         """
         fig = plot(save_path=None, show_plot=False, **kwargs)
         self.assertIsInstance(fig, Figure)
@@ -224,7 +247,9 @@ class TestPairwisePosteriors(PlottingTestCase):
 
     def test_two_parameters(self):
         """Two parameters yield a joint KDE panel with two marginals."""
-        truths = dict(zip(PARAMETER_NAMES[:2], 10 ** PARAMETER_LOG_MEANS[:2], strict=True))
+        truths = dict(
+            zip(PARAMETER_NAMES[:2], 10 ** PARAMETER_LOG_MEANS[:2], strict=True)
+        )
         fig = self.assert_plot_saved(
             plot_pairwise_posteriors,
             "posterior_2d",
@@ -237,7 +262,10 @@ class TestPairwisePosteriors(PlottingTestCase):
     def test_three_parameters(self):
         """Three parameters yield a 3x3 corner plot."""
         fig = self.assert_plot_saved(
-            plot_pairwise_posteriors, "posterior_3d", results=results_for(3), bins=N_BINS
+            plot_pairwise_posteriors,
+            "posterior_3d",
+            results=results_for(3),
+            bins=N_BINS,
         )
         self.assertEqual(len(fig.axes), 9)
 
@@ -255,7 +283,9 @@ class TestPairwisePosteriors(PlottingTestCase):
 
     def test_without_save_path(self):
         """No file is written when save_path is None."""
-        self.assert_plot_unsaved(plot_pairwise_posteriors, results=results_for(1), bins=N_BINS)
+        self.assert_plot_unsaved(
+            plot_pairwise_posteriors, results=results_for(1), bins=N_BINS
+        )
 
     def test_missing_inputs_raise(self):
         """Omitting both results and samples raises ValueError."""
@@ -285,23 +315,8 @@ class TestPairwisePosteriors(PlottingTestCase):
     def test_posterior_2d_rejects_wrong_dimension(self):
         """plot_posterior_2d requires exactly two columns."""
         with self.assertRaises(ValueError):
-            plot_posterior_2d(gaussian_log_samples(3), PARAMETER_NAMES[:3], show_plot=False)
-
-    def test_posterior_corner_density(self):
-        """The corner-density helper renders a 3x3 grid and rejects fewer than 3 parameters."""
-        fig = self.assert_plot_saved(
-            plot_posterior_corner_density,
-            "posterior_corner",
-            samples=gaussian_log_samples(3),
-            parameter_names=PARAMETER_NAMES[:3],
-            truths={"s0": 10 ** PARAMETER_LOG_MEANS[0], "k": 10 ** PARAMETER_LOG_MEANS[1]},
-            bins=N_BINS,
-            title="corner",
-        )
-        self.assertEqual(len(fig.axes), 9)
-        with self.assertRaises(ValueError):
-            plot_posterior_corner_density(
-                gaussian_log_samples(2), PARAMETER_NAMES[:2], show_plot=False
+            plot_posterior_2d(
+                gaussian_log_samples(3), PARAMETER_NAMES[:3], show_plot=False
             )
 
 
@@ -327,7 +342,8 @@ class TestChainTraces(PlottingTestCase):
             plot_chain_traces, "traces_stub", results={"sampler": ChainStub(chain)}
         )
         self.assertEqual(
-            [ax.get_ylabel() for ax in fig.axes], ["log10(p0)", "log10(p1)", "log10(p2)"]
+            [ax.get_ylabel() for ax in fig.axes],
+            ["log10(p0)", "log10(p1)", "log10(p2)"],
         )
 
     def test_missing_sampler_raises(self):
@@ -346,7 +362,11 @@ class TestProfilePlots(PlottingTestCase):
             xi, theta, model_type=ModelType.DOUBLE_EXP, ald_type=ALDType.THERMAL
         )
         self.assert_plot_saved(
-            plot_double_exponential_fit, "double_exp", xi_obs=xi, theta_obs=theta, popt=popt
+            plot_double_exponential_fit,
+            "double_exp",
+            xi_obs=xi,
+            theta_obs=theta,
+            popt=popt,
         )
 
     def test_double_exponential_fit_unsaved(self):
@@ -361,9 +381,16 @@ class TestProfilePlots(PlottingTestCase):
         xi, theta = noisy_profile()
         observations = [
             single_profile_observation(xi, theta, NOISE_SIGMA),
-            {"xi_obs": xi, "theta_obs": theta, "theta_sigma": NOISE_SIGMA, "name": "mapping"},
+            {
+                "xi_obs": xi,
+                "theta_obs": theta,
+                "theta_sigma": NOISE_SIGMA,
+                "name": "mapping",
+            },
         ]
-        predictions = [{"xi_obs": xi, "theta_pred": thermal_profile(xi), "label": "truth"}]
+        predictions = [
+            {"xi_obs": xi, "theta_pred": thermal_profile(xi), "label": "truth"}
+        ]
         fig = self.assert_plot_saved(
             plot_profile_observations,
             "profile_observations",
@@ -375,7 +402,9 @@ class TestProfilePlots(PlottingTestCase):
 
     def test_profile_observations_without_profiles_raise(self):
         """Only non-profile likelihood terms raise ValueError."""
-        gaussian = GaussianObservation(observed=1.0, sigma=0.1, predictor=lambda model, p: 1.0)
+        gaussian = GaussianObservation(
+            observed=1.0, sigma=0.1, predictor=lambda model, p: 1.0
+        )
         with self.assertRaises(ValueError):
             plot_profile_observations([gaussian], show_plot=False)
 
@@ -443,13 +472,16 @@ class TestSummaryPlots(PlottingTestCase):
             {"s0_true": 1e-2, "s0_map": 0.9e-2, "k_true": 2.0, "k_map": 2.2},
         ]
         fig = self.assert_plot_saved(
-            plot_truth_vs_estimate, "truth_vs_estimate", rows=rows, parameter_names=["s0", "k"]
+            plot_truth_vs_estimate,
+            "truth_vs_estimate",
+            rows=rows,
+            parameter_names=["s0", "k"],
         )
         self.assertEqual(len(fig.axes), 2)
         self.assertEqual(fig.axes[0].get_xscale(), "log")
 
     def test_bic_comparison(self):
-        """Labels, names and default labels are used and delta-BIC annotations are drawn."""
+        """Bars take 'label', else 'name', else a default label; one bar per row."""
         rows = [
             {"label": "thermal", "bic": 120.0, "delta_bic": 0.0},
             {"name": "desorption", "bic": 125.5, "delta_bic": 5.5},

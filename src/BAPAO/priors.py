@@ -1,30 +1,16 @@
-"""
-Prior terms for Bayesian parameter inference.
+"""Prior terms for Bayesian parameter inference.
 
-Defines the protocol for prior evaluation and provides implementations for
+Each prior evaluates a vectorised log-prior contribution for an ensemble of
+walkers, on parameters in linear space. Parameter bounds and physical constraints
+are NOT checked here: the MCMC engine (BAPAO.mcmc) applies the uniform prior
+inside the bounds and adds these terms on top.
 
-    * UniformPrior
-    * GaussianPrior
-    * DoubleExpPrior
-
-Each prior evaluates a vectorized log-prior contribution for an ensemble of
-walkers. Parameter bounds are intentionally NOT checked here; they remain the
-responsibility of the MCMC engine. This module only contributes informative
-prior terms.
-
-Key Classes
------------
-PriorTerm
-    Protocol for prior evaluation.
-
-UniformPrior
-    Flat prior (returns zero everywhere inside the allowed parameter region).
-
-GaussianPrior
-    Independent Gaussian prior on one or more parameters.
-
-DoubleExpPrior
-    Physics-informed prior based on the double-exponential fit from the paper.
+Key classes:
+    PriorTerm: Protocol for prior evaluation.
+    UniformPrior: Flat prior (zero for every walker).
+    GaussianPrior: Independent Gaussian prior on one or more parameters.
+    DoubleExpPrior: Physics-informed prior from the double-exponential fit
+        (paper Eq. 7).
 """
 
 from __future__ import annotations
@@ -34,37 +20,72 @@ from typing import Protocol
 
 import numpy as np
 
+from BAPAO.parameters import S0_SLOPE_FACTOR
+
 ParameterBatch = dict[str, np.ndarray]
 
 
 class PriorTerm(Protocol):
-    """Protocol for vectorized prior evaluation."""
+    """Protocol for vectorised prior evaluation.
 
-    def log_prior_vectorized(
-        self,
-        params: ParameterBatch,
-    ) -> np.ndarray: ...
-
-    def summary(self) -> dict[str, object]: ...
-
-
-@dataclass
-class UniformPrior:
-    """Flat prior.
-
-    Returns zero for every walker. Parameter bounds are enforced separately
-    by the MCMC engine.
+    Any object with these two methods can be passed as the prior to run_mcmc.
     """
 
     def log_prior_vectorized(
         self,
         params: ParameterBatch,
     ) -> np.ndarray:
+        """Evaluate the log-prior contribution for every walker.
+
+        Args:
+            params (dict[str, np.ndarray]): Parameter name (active and fixed) to
+                (n_walkers,) array in linear space.
+
+        Returns:
+            np.ndarray: Log-prior contribution per walker, shape (n_walkers,).
+        """
+        ...
+
+    def summary(self) -> dict[str, object]:
+        """Describe the prior.
+
+        Returns:
+            dict[str, object]: The prior's 'kind' and its settings.
+        """
+        ...
+
+
+@dataclass
+class UniformPrior:
+    """Flat prior.
+
+    Returns zero for every walker, so it adds nothing to the uniform prior that
+    the MCMC engine already applies inside the parameter bounds.
+    """
+
+    def log_prior_vectorized(
+        self,
+        params: ParameterBatch,
+    ) -> np.ndarray:
+        """Return a zero log-prior for every walker.
+
+        Args:
+            params (dict[str, np.ndarray]): Parameter name to (n_walkers,) array;
+                only the length of the first array is used.
+
+        Returns:
+            np.ndarray: Zeros, shape (n_walkers,).
+        """
 
         n = next(iter(params.values())).shape[0]
         return np.zeros(n)
 
     def summary(self) -> dict[str, object]:
+        """Describe the prior.
+
+        Returns:
+            dict[str, object]: {"kind": "uniform"}.
+        """
 
         return {
             "kind": "uniform",
@@ -73,35 +94,38 @@ class UniformPrior:
 
 @dataclass
 class GaussianPrior:
-    """Independent Gaussian prior.
+    """Independent, normalised Gaussian prior on parameters in linear space.
 
-    Parameters
-    ----------
-    means
-        Dictionary mapping parameter name -> prior mean.
+    Only parameters listed in means are constrained; a listed parameter that is
+    missing from the batch is skipped.
 
-    sigmas
-        Dictionary mapping parameter name -> prior standard deviation.
+    Attributes:
+        means (dict[str, float]): Prior mean per parameter, in linear space.
+        sigmas (dict[str, float]): Prior standard deviation per parameter, in
+            linear space; same keys as means.
 
-    Notes
-    -----
-    Only parameters listed in ``means`` are constrained.
-
-    Example
-    -------
-    >>> prior = GaussianPrior(
-    ...     means={"s0": 0.02},
-    ...     sigmas={"s0": 0.005},
-    ... )
+    Examples:
+        >>> prior = GaussianPrior(
+        ...     means={"s0": 0.02},
+        ...     sigmas={"s0": 0.005},
+        ... )
     """
 
     means: dict[str, float]
     sigmas: dict[str, float]
 
     def __post_init__(self):
+        """Check that means and sigmas match and every sigma is positive.
+
+        Raises:
+            ValueError: If means and sigmas have different keys or a sigma is not
+                positive.
+        """
 
         if set(self.means) != set(self.sigmas):
-            raise ValueError("'means' and 'sigmas' must contain identical parameter names.")
+            raise ValueError(
+                "'means' and 'sigmas' must contain identical parameter names."
+            )
 
         for sigma in self.sigmas.values():
             if sigma <= 0:
@@ -111,6 +135,16 @@ class GaussianPrior:
         self,
         params: ParameterBatch,
     ) -> np.ndarray:
+        """Evaluate the summed Gaussian log-density for every walker.
+
+        Args:
+            params (dict[str, np.ndarray]): Parameter name to (n_walkers,) array in
+                linear space.
+
+        Returns:
+            np.ndarray: Sum of the normalised log-densities of the listed
+                parameters present in params, shape (n_walkers,).
+        """
 
         n = next(iter(params.values())).shape[0]
 
@@ -130,6 +164,11 @@ class GaussianPrior:
         return lp
 
     def summary(self) -> dict[str, object]:
+        """Describe the prior.
+
+        Returns:
+            dict[str, object]: The kind ("gaussian"), means and sigmas.
+        """
 
         return {
             "kind": "gaussian",
@@ -142,17 +181,22 @@ class GaussianPrior:
 class DoubleExpPrior:
     """Physics-informed prior derived from the double-exponential fit.
 
-    Implements Eq. (7) of the paper
+    Implements Eq. (7) of the paper as an unnormalised Gaussian on the combination
+    that sets the slope c of the double-exponential front (paper Eq. 3):
 
-        ln p(s0,r)
-            = -((0.79*s0 + r - D)^2)/(2*sigma_D^2)
+        ln p(s0, r) = -(S0_SLOPE_FACTOR * s0 + r - D)^2 / (2 sigma_D^2)
 
-    where
+    with D = (4/3) c^2 / AR^2 and S0_SLOPE_FACTOR = 0.8 (from BAPAO.parameters).
+    The term needs both 's0' and 'r' (sampled or fixed): when either is missing
+    from the batch it returns 0, i.e. it is flat and has no effect for thermal ALD.
+    The uniform part of the prior is handled separately by the parameter bounds
+    in the MCMC engine.
 
-        D = (4/3) c² AR⁻²
-
-    The uniform part of the prior is handled separately by the parameter
-    bounds in the MCMC engine.
+    Attributes:
+        c (float): Slope parameter of the double-exponential fit.
+        aspect_ratio (float): Aspect ratio AR of the feature.
+        sigma_D (float | None): Prior standard deviation of the combination; if
+            None, half of D is used.
     """
 
     c: float
@@ -162,6 +206,11 @@ class DoubleExpPrior:
     sigma_D: float | None = None
 
     def _D(self) -> float:
+        """Return the target value D = (4/3) c^2 / AR^2.
+
+        Returns:
+            float: The value that S0_SLOPE_FACTOR * s0 + r is pulled towards.
+        """
 
         return (4.0 / 3.0) * self.c**2 * self.aspect_ratio**-2
 
@@ -169,6 +218,16 @@ class DoubleExpPrior:
         self,
         params: ParameterBatch,
     ) -> np.ndarray:
+        """Evaluate the Eq. 7 log-prior for every walker.
+
+        Args:
+            params (dict[str, np.ndarray]): Parameter name to (n_walkers,) array in
+                linear space.
+
+        Returns:
+            np.ndarray: Log-prior per walker, shape (n_walkers,); zeros when 's0'
+                or 'r' is missing from params.
+        """
 
         s0 = params.get("s0")
         r = params.get("r")
@@ -184,11 +243,17 @@ class DoubleExpPrior:
         if sigma is None:
             sigma = 0.5 * D
 
-        combination = 0.79 * s0 + r
+        combination = S0_SLOPE_FACTOR * s0 + r
 
         return -((combination - D) ** 2) / (2.0 * sigma**2)
 
     def summary(self) -> dict[str, object]:
+        """Describe the prior.
+
+        Returns:
+            dict[str, object]: The kind ("double_exp"), c, aspect_ratio, D and
+                sigma_D as given (None when the default of D / 2 is used).
+        """
 
         return {
             "kind": "double_exp",
@@ -197,14 +262,3 @@ class DoubleExpPrior:
             "D": self._D(),
             "sigma_D": self.sigma_D,
         }
-
-
-def coerce_prior_term(prior) -> PriorTerm:
-    """Convert an object into a PriorTerm."""
-    if prior is None:
-        return UniformPrior()
-
-    if hasattr(prior, "log_prior_vectorized"):
-        return prior
-
-    raise TypeError("Prior must implement 'log_prior_vectorized()'.")

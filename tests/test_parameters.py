@@ -1,4 +1,4 @@
-"""Unit tests for parameter name handling and config validation in ``BAPAO.parameters``."""
+"""Unit tests for parameter names and config validation in ``BAPAO.parameters``."""
 
 import unittest
 
@@ -19,7 +19,7 @@ def make_valid_config() -> dict[str, object]:
     """Build a minimal valid config with sampled s0/k and a fixed d0.
 
     Returns:
-        A fresh config mapping that passes ``validate_config``.
+        dict[str, object]: A fresh config mapping that passes ``validate_config``.
     """
     return {
         "names": ("s0", "k"),
@@ -95,7 +95,9 @@ class TestModelColumnsFor(unittest.TestCase):
     def test_subset_keeps_relative_order(self):
         """Optional parameters keep their PARAM_ORDER position."""
         self.assertEqual(model_columns_for(["d0", "s0", "k"]), ("k", "s0", "d0"))
-        self.assertEqual(model_columns_for(["s_CVD", "r", "k", "s0"]), ("k", "s0", "r", "s_CVD"))
+        self.assertEqual(
+            model_columns_for(["s_CVD", "r", "k", "s0"]), ("k", "s0", "r", "s_CVD")
+        )
 
     def test_invalid_names_propagate_errors(self):
         """Validation from canonicalize_param_names still applies."""
@@ -116,7 +118,9 @@ class TestResolveConfigParamNames(unittest.TestCase):
     def test_fixed_params_must_be_mapping(self):
         """A non-mapping fixed_params entry raises a TypeError."""
         with self.assertRaises(TypeError):
-            resolve_config_param_names({"names": ["s0", "k"], "fixed_params": [("d0", 1.0)]})
+            resolve_config_param_names(
+                {"names": ["s0", "k"], "fixed_params": [("d0", 1.0)]}
+            )
 
 
 class TestValidateConfig(unittest.TestCase):
@@ -165,7 +169,11 @@ class TestValidateConfig(unittest.TestCase):
 
     def test_sampled_and_fixed_overlap_raises(self):
         """A parameter cannot be both sampled and fixed."""
-        config = {"names": ["s0", "k"], "bounds": VALID_BOUNDS, "fixed_params": {"k": 1.0}}
+        config = {
+            "names": ["s0", "k"],
+            "bounds": VALID_BOUNDS,
+            "fixed_params": {"k": 1.0},
+        }
         with self.assertRaisesRegex(ValueError, "both sampled and fixed"):
             validate_config(config)
 
@@ -182,7 +190,9 @@ class TestValidateConfig(unittest.TestCase):
     def test_bounds_must_be_mapping(self):
         """Non-mapping bounds raise a TypeError."""
         with self.assertRaises(TypeError):
-            validate_config({"names": ["s0", "k"], "bounds": [(1e-5, 1e-1), (1e-3, 1e2)]})
+            validate_config(
+                {"names": ["s0", "k"], "bounds": [(1e-5, 1e-1), (1e-3, 1e2)]}
+            )
 
     def test_fixed_params_must_be_mapping(self):
         """Non-mapping fixed_params raise a TypeError."""
@@ -200,7 +210,10 @@ class TestValidateConfig(unittest.TestCase):
         """Zero or negative bounds are rejected (sampling happens in log space)."""
         for lo, hi in [(0.0, 1.0), (-1.0, 1.0), (-2.0, -1.0)]:
             with self.subTest(lo=lo, hi=hi):
-                config = {"names": ["s0", "k"], "bounds": {**VALID_BOUNDS, "s0": (lo, hi)}}
+                config = {
+                    "names": ["s0", "k"],
+                    "bounds": {**VALID_BOUNDS, "s0": (lo, hi)},
+                }
                 with self.assertRaisesRegex(ValueError, "strictly positive"):
                     validate_config(config)
 
@@ -208,13 +221,20 @@ class TestValidateConfig(unittest.TestCase):
         """lo must be strictly smaller than hi."""
         for lo, hi in [(1.0, 1.0), (2.0, 1.0)]:
             with self.subTest(lo=lo, hi=hi):
-                config = {"names": ["s0", "k"], "bounds": {**VALID_BOUNDS, "k": (lo, hi)}}
+                config = {
+                    "names": ["s0", "k"],
+                    "bounds": {**VALID_BOUNDS, "k": (lo, hi)},
+                }
                 with self.assertRaisesRegex(ValueError, "lo < hi"):
                     validate_config(config)
 
     def test_unknown_fixed_parameter_raises(self):
         """Fixed parameters must be known user parameters."""
-        config = {"names": ["s0", "k"], "bounds": VALID_BOUNDS, "fixed_params": {"T": 300.0}}
+        config = {
+            "names": ["s0", "k"],
+            "bounds": VALID_BOUNDS,
+            "fixed_params": {"T": 300.0},
+        }
         with self.assertRaises(ValueError):
             validate_config(config)
 
@@ -232,18 +252,30 @@ class TestValidateConfig(unittest.TestCase):
 
     def test_none_fixed_value_raises(self):
         """None is not a valid fixed value."""
-        config = {"names": ["s0", "k"], "bounds": VALID_BOUNDS, "fixed_params": {"d0": None}}
+        config = {
+            "names": ["s0", "k"],
+            "bounds": VALID_BOUNDS,
+            "fixed_params": {"d0": None},
+        }
         with self.assertRaisesRegex(ValueError, "cannot be None"):
             validate_config(config)
 
     def test_fixed_value_sequences_are_validated_elementwise(self):
         """Sequences of fixed values are checked entry by entry."""
-        ok = {"names": ["s0"], "bounds": VALID_BOUNDS, "fixed_params": {"k": [1.0, 2.0]}}
+        ok = {
+            "names": ["s0"],
+            "bounds": VALID_BOUNDS,
+            "fixed_params": {"k": [1.0, 2.0]},
+        }
         self.assertEqual(validate_config(ok)["fixed_params"], {"k": [1.0, 2.0]})
 
         for bad in ([1.0, 0.0], (2.0, -3.0), [1.0, None], [[1.0], [-1.0]]):
             with self.subTest(bad=bad):
-                config = {"names": ["s0"], "bounds": VALID_BOUNDS, "fixed_params": {"k": bad}}
+                config = {
+                    "names": ["s0"],
+                    "bounds": VALID_BOUNDS,
+                    "fixed_params": {"k": bad},
+                }
                 with self.assertRaises(ValueError):
                     validate_config(config)
 

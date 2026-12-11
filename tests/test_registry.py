@@ -1,7 +1,7 @@
-"""Tests for the surrogate registry and golden regression tests for the bundled surrogates.
+"""Tests for the surrogate registry and golden regressions for the bundled surrogates.
 
-The golden values live in tests/fixtures/surrogate_reference.json. After an intentional change
-to the weights or architecture, regenerate them with::
+The golden values live in tests/fixtures/surrogate_reference.json. After an intentional
+change to the weights or architecture, regenerate them with::
 
     python tests/test_registry.py --regenerate
 """
@@ -45,28 +45,40 @@ BUNDLED_MODELS: dict[tuple[str, ...], str] = {
     ("s0", "k", "s_CVD"): "model_final_lbfgs_dnn_thermal_cvd.weights.h5",
     ("s0", "k", "r", "s_CVD"): "model_final_lbfgs_dnn_plasma_cvd.weights.h5",
     ("s0", "k", "d0", "s_CVD"): "model_final_lbfgs_dnn_desorp_cvd.weights.h5",
-    ("s0", "k", "r", "d0", "s_CVD"): "model_final_lbfgs_dnn_desorp_recomb_cvd.weights.h5",
+    (
+        "s0",
+        "k",
+        "r",
+        "d0",
+        "s_CVD",
+    ): "model_final_lbfgs_dnn_desorp_recomb_cvd.weights.h5",
 }
 
-# "mid" saturates the feature (theta ~ 1 everywhere); "front" puts a coverage front inside it
+# "mid" saturates the feature (theta ~ 1 everywhere); "front" puts a coverage front
+# inside it
 REFERENCE_POINTS: dict[str, dict[str, float]] = {
     "mid": {"s0": 1e-3, "k": 1.0, "r": 1e-7, "d0": 1e-6, "s_CVD": 1e-8},
     "front": {"s0": 1e-2, "k": 0.3, "r": 1e-5, "d0": 1e-4, "s_CVD": 1e-6},
 }
 REFERENCE_XI = np.linspace(0.0, 1.0, 11)
 
-# float32 network plus oneDNN/platform differences between Windows and Linux; don't tighten
+# float32 network plus oneDNN/platform differences between Windows and Linux;
+# don't tighten
 GOLDEN_ATOL = 1e-4
-# plausible output band for a normalised thickness profile, allowing for network overshoot
+# plausible output band for a normalised thickness profile, allowing for network
+# overshoot
 THETA_RANGE = (-0.2, 1.3)
 
 THERMAL_AR = 1000
 THERMAL_PHYSICS_ATOL = 0.02
 
 FIXTURE_NOTE = (
-    "Golden surrogate outputs for tests/test_registry.py. Each model is evaluated at the "
-    "parameter points in 'points' (only the parameters in the model key are used) on 'xi'. "
-    "If a change to weights, architecture or dependencies intentionally alters predictions, "
+    "Golden surrogate outputs for tests/test_registry.py. "
+    "Each model is evaluated at the "
+    "parameter points in 'points' "
+    "(only the parameters in the model key are used) on 'xi'. "
+    "If a change to weights, architecture or dependencies "
+    "intentionally alters predictions, "
     "regenerate with: python tests/test_registry.py --regenerate"
 )
 
@@ -75,10 +87,10 @@ def _model_label(key: Sequence[str]) -> str:
     """Build the JSON key for a registry key.
 
     Args:
-        key: Canonical parameter names of the model.
+        key (Sequence[str]): Canonical parameter names of the model.
 
     Returns:
-        The names joined by commas, e.g. "s0,k,r".
+        str: The names joined by commas, e.g. "s0,k,r".
     """
     return ",".join(key)
 
@@ -87,11 +99,11 @@ def _point_params(key: Sequence[str], point: dict[str, float]) -> dict[str, floa
     """Select the parameters of a reference point that a model uses.
 
     Args:
-        key: Canonical parameter names of the model.
-        point: Values for all parameters.
+        key (Sequence[str]): Canonical parameter names of the model.
+        point (dict[str, float]): Values for all parameters.
 
     Returns:
-        The subset of point restricted to key.
+        dict[str, float]: The subset of point restricted to key.
     """
     return {name: point[name] for name in key}
 
@@ -100,7 +112,7 @@ def _snapshot_registry(test_case: unittest.TestCase):
     """Snapshot MODEL_REGISTRY and restore it when the test finishes.
 
     Args:
-        test_case: The test whose cleanup restores the registry.
+        test_case (unittest.TestCase): The test whose cleanup restores the registry.
     """
     saved = dict(MODEL_REGISTRY)
 
@@ -116,7 +128,7 @@ def _compute_reference() -> dict[str, object]:
     """Evaluate every bundled surrogate at the reference points.
 
     Returns:
-        The fixture content as a JSON-serialisable dictionary.
+        dict[str, object]: The fixture content as a JSON-serialisable dictionary.
     """
     models: dict[str, dict[str, list[float]]] = {}
     for key in BUNDLED_MODELS:
@@ -124,7 +136,9 @@ def _compute_reference() -> dict[str, object]:
         models[_model_label(key)] = {
             name: [
                 round(float(value), 7)
-                for value in surrogate.evaluate(REFERENCE_XI, **_point_params(key, point))[1]
+                for value in surrogate.evaluate(
+                    REFERENCE_XI, **_point_params(key, point)
+                )[1]
             ]
             for name, point in REFERENCE_POINTS.items()
         }
@@ -151,7 +165,8 @@ class FakeNetwork:
         """Store the columns the builder was called with.
 
         Args:
-            model_columns: Columns passed by the registry to the builder.
+            model_columns (tuple[str, ...]): Columns passed by the registry to the
+                builder.
         """
         self.model_columns = model_columns
         self.input_shapes: list[tuple[int, ...]] = []
@@ -161,11 +176,11 @@ class FakeNetwork:
         """Return 0.5 for every input row.
 
         Args:
-            inputs: Input matrix.
-            training: Ignored.
+            inputs (np.ndarray): Input matrix; its shape is recorded.
+            training (bool): Ignored.
 
         Returns:
-            Array of shape (n_rows, 1) filled with 0.5.
+            np.ndarray: float32 array of shape (n_rows, 1) filled with 0.5.
         """
         self.input_shapes.append(tuple(np.shape(inputs)))
         return np.full((np.shape(inputs)[0], 1), 0.5, dtype=np.float32)
@@ -174,7 +189,7 @@ class FakeNetwork:
         """Record the weight path instead of loading anything.
 
         Args:
-            path: Path of the weight file.
+            path (Path): Path of the weight file.
         """
         self.loaded_from.append(Path(path))
 
@@ -190,10 +205,10 @@ class CountingBuilder:
         """Build and remember a FakeNetwork.
 
         Args:
-            model_columns: Columns passed by the registry.
+            model_columns (tuple[str, ...]): Columns passed by the registry.
 
         Returns:
-            A new FakeNetwork.
+            FakeNetwork: A new FakeNetwork.
         """
         network = FakeNetwork(model_columns)
         self.built.append(network)
@@ -222,7 +237,7 @@ class TestBundledRegistry(unittest.TestCase):
                 self.assertTrue((PACKAGE_MODEL_DIR / filename).is_file(), filename)
 
     def test_model_columns_start_with_k(self):
-        """The network treats column 1 as log10(k), so k must be the first model column."""
+        """Network input column 1 is log10(k), so k must be the first model column."""
         for key in BUNDLED_MODELS:
             with self.subTest(key=key):
                 columns = MODEL_REGISTRY[key].model_columns
@@ -230,7 +245,7 @@ class TestBundledRegistry(unittest.TestCase):
                 self.assertEqual(columns[0], "k")
 
     def test_available_models_descriptions(self):
-        """available_models() lists every bundled model with a 'Bundled ...' description."""
+        """available_models() gives each bundled model a 'Bundled ...' description."""
         models = available_models()
         for key in BUNDLED_MODELS:
             with self.subTest(key=key):
@@ -255,8 +270,11 @@ class TestDefaultModelDirectories(unittest.TestCase):
         self.assertEqual(directories[0], PACKAGE_MODEL_DIR)
 
     def test_env_var_appends_directories(self):
-        """BAPAO_MODEL_DIRS entries are appended in order, ignoring empty entries."""
-        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+        """BAPAO_MODEL_DIRS entries are appended in order, skipping empty entries."""
+        with (
+            tempfile.TemporaryDirectory() as first,
+            tempfile.TemporaryDirectory() as second,
+        ):
             value = os.pathsep.join([first, "", second])
             with patch.dict(os.environ, {"BAPAO_MODEL_DIRS": value}):
                 directories = default_model_directories()
@@ -275,7 +293,7 @@ class TestDefaultModelDirectories(unittest.TestCase):
 
 
 class TestModelLoading(unittest.TestCase):
-    """Tests for build_surrogate() lookup, loading, errors and caching, with fake networks."""
+    """Tests for build_surrogate() lookup, loading, errors and caching on fakes."""
 
     def setUp(self):
         """Restore the global registry after every test."""
@@ -298,7 +316,9 @@ class TestModelLoading(unittest.TestCase):
 
     def test_missing_weights_raise(self):
         """A spec whose weight file cannot be found raises FileNotFoundError."""
-        register_model_spec(("s0", "k", "r"), weight_filename="does_not_exist.weights.h5")
+        register_model_spec(
+            ("s0", "k", "r"), weight_filename="does_not_exist.weights.h5"
+        )
         with self.assertRaisesRegex(FileNotFoundError, "does_not_exist.weights.h5"):
             build_surrogate(["s0", "k", "r"])
 
@@ -311,7 +331,9 @@ class TestModelLoading(unittest.TestCase):
     def test_register_model_instance_round_trip(self):
         """A registered instance is returned by build_surrogate and evaluates."""
         network = FakeNetwork(("k", "s0", "d0"))
-        register_model_instance(["d0", "k", "s0"], network, description="fake desorption")
+        register_model_instance(
+            ["d0", "k", "s0"], network, description="fake desorption"
+        )
 
         surrogate = build_surrogate(["s0", "k", "d0"])
         self.assertIsInstance(surrogate, SurrogateModel)
@@ -325,7 +347,7 @@ class TestModelLoading(unittest.TestCase):
         self.assertEqual(network.input_shapes[-1], (2, 4))
 
     def test_weights_found_via_env_dirs_and_cached(self):
-        """Weights are located through BAPAO_MODEL_DIRS and the built model is cached."""
+        """Weights are found through BAPAO_MODEL_DIRS and the built model is cached."""
         builder = CountingBuilder()
         filename = "fake_model.weights.h5"
         register_model_spec(("s0", "k", "r"), weight_filename=filename, builder=builder)
@@ -341,7 +363,8 @@ class TestModelLoading(unittest.TestCase):
         network = builder.built[0]
         self.assertEqual(network.model_columns, ("k", "s0", "r"))
         self.assertEqual(network.loaded_from, [weight_path])
-        # the registry runs one dummy forward pass of shape (1, n_columns + 1) before loading
+        # the registry runs one dummy forward pass of shape (1, n_columns + 1) before
+        # loading
         self.assertEqual(network.input_shapes[0], (1, 4))
         self.assertIs(first.model, network)
         self.assertIs(second.model, network)
@@ -354,7 +377,7 @@ class TestModelLoading(unittest.TestCase):
 
 
 class TestBundledSurrogates(unittest.TestCase):
-    """Loads every bundled surrogate once and checks the build and evaluation behaviour."""
+    """Loads every bundled surrogate once and checks how it builds and evaluates."""
 
     surrogates: dict[tuple[str, ...], SurrogateModel]
 
@@ -364,11 +387,13 @@ class TestBundledSurrogates(unittest.TestCase):
         cls.surrogates = {key: build_surrogate(key) for key in BUNDLED_MODELS}
 
     def test_outputs_finite_and_plausible(self):
-        """Every model gives finite output within a plausible range at both reference points."""
+        """Every model gives finite float32 output in THETA_RANGE at both points."""
         for key, surrogate in self.surrogates.items():
             for name, point in REFERENCE_POINTS.items():
                 with self.subTest(key=key, point=name):
-                    xi, theta = surrogate.evaluate(REFERENCE_XI, **_point_params(key, point))
+                    xi, theta = surrogate.evaluate(
+                        REFERENCE_XI, **_point_params(key, point)
+                    )
                     self.assertEqual(theta.shape, xi.shape)
                     self.assertEqual(theta.dtype, np.float32)
                     self.assertTrue(np.all(np.isfinite(theta)))
@@ -391,7 +416,7 @@ class TestBundledSurrogates(unittest.TestCase):
                 self.assertIs(build_surrogate(key).model, surrogate.model)
 
     def test_build_from_config_dict(self):
-        """A config dict with sampled names and fixed_params resolves to the right model."""
+        """A config dict with names and fixed_params resolves to the right model."""
         config = {"names": ["s0", "k"], "fixed_params": {"d0": 1e-6, "r": 1e-7}}
         surrogate = build_surrogate(config)
         self.assertEqual(surrogate.active_param_names, ("s0", "k", "r", "d0"))
@@ -419,7 +444,9 @@ class TestBundledSurrogates(unittest.TestCase):
                     for name, value in REFERENCE_POINTS["front"].items()
                     if name in key and name not in ("s0", "k")
                 }
-                _, batch = surrogate.evaluate(REFERENCE_XI, s0=walker_s0, k=walker_k, **fixed)
+                _, batch = surrogate.evaluate(
+                    REFERENCE_XI, s0=walker_s0, k=walker_k, **fixed
+                )
                 self.assertEqual(batch.shape, (3, len(REFERENCE_XI)))
                 for idx, (s0, k) in enumerate(zip(walker_s0, walker_k, strict=True)):
                     _, single = surrogate.evaluate(REFERENCE_XI, s0=s0, k=k, **fixed)
@@ -451,7 +478,9 @@ class TestGoldenRegression(unittest.TestCase):
             expected_by_point = self.reference["models"][_model_label(key)]
             for name, point in REFERENCE_POINTS.items():
                 with self.subTest(key=key, point=name):
-                    _, theta = surrogate.evaluate(REFERENCE_XI, **_point_params(key, point))
+                    _, theta = surrogate.evaluate(
+                        REFERENCE_XI, **_point_params(key, point)
+                    )
                     np.testing.assert_allclose(
                         theta,
                         expected_by_point[name],
@@ -468,13 +497,16 @@ class TestThermalPhysicsAgreement(unittest.TestCase):
     """Sanity check of the thermal surrogate against the physics solver."""
 
     def test_thermal_surrogate_matches_physics(self):
-        """At s0=1e-3, k=1 (AR=1000) the surrogate is within 0.02 of the physics model."""
-        # measured at ~0.004; other models are not compared as their training ranges are unknown
+        """At s0=1e-3, k=1 (AR=1000) the surrogate is within 0.02 of the physics."""
+        # measured at ~0.004; other models are not compared as their training ranges
+        # are unknown
         xi = np.linspace(0.0, 1.0, 51)
         params = {"s0": 1e-3, "k": 1.0}
         _, physics = PhysicsModel(AR=THERMAL_AR).evaluate(xi, **params)
         _, surrogate = build_surrogate(("s0", "k")).evaluate(xi, **params)
-        self.assertLess(float(np.max(np.abs(physics - surrogate))), THERMAL_PHYSICS_ATOL)
+        self.assertLess(
+            float(np.max(np.abs(physics - surrogate))), THERMAL_PHYSICS_ATOL
+        )
 
 
 if __name__ == "__main__":

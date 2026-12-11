@@ -38,11 +38,13 @@ REFERENCE_CASES: dict[str, dict[str, float]] = {
 }
 REFERENCE_NOTE = (
     "Golden physics profiles for tests/test_physics.py. Regenerate with "
-    "`python tests/test_physics.py --regenerate`. A test failure against this file means "
+    "`python tests/test_physics.py --regenerate`. "
+    "A test failure against this file means "
     "the solver output changed: only regenerate if that change is intended."
 )
 
-# the 0.79-corrected double exponential reproduces the solver's front slope to ~0.1% here
+# with the paper's 0.8 slope factor the fit recovers the solver's s0 to about -1.35%
+# here (0.79 would give about -0.1%)
 CONSISTENCY_S0_RTOL = 0.02
 
 
@@ -58,16 +60,16 @@ def solve(
     """Solve the unified continuum model on a reduced grid.
 
     Args:
-        s0: Thermal ALD sticking probability.
-        k: Dimensionless dose, also used as the target dose.
-        r: Recombination probability.
-        d0: Desorption probability.
-        s_cvd: CVD sticking probability.
-        n: Number of spatial grid points.
-        num_time_steps: Number of dose steps.
+        s0 (float): Thermal ALD sticking probability.
+        k (float): Dimensionless dose, also used as the target dose.
+        r (float): Recombination probability.
+        d0 (float): Desorption probability.
+        s_cvd (float): CVD sticking probability.
+        n (int): Number of spatial grid points.
+        num_time_steps (int): Number of dose steps.
 
     Returns:
-        The solved simulation object.
+        DoseBasedContinuumUnified: The solved simulation object.
     """
     sim = DoseBasedContinuumUnified(
         sticking_prob=s0,
@@ -85,12 +87,13 @@ def front_position(xi: np.ndarray, theta: np.ndarray, level: float = 0.5) -> flo
     """Return the first depth at which the profile drops below ``level``.
 
     Args:
-        xi: Monotonically increasing depth points.
-        theta: Profile values at ``xi``.
-        level: Threshold value.
+        xi (np.ndarray): Monotonically increasing depth points.
+        theta (np.ndarray): Profile values at ``xi``.
+        level (float): Threshold value.
 
     Returns:
-        Linearly interpolated depth of the crossing, or ``xi[-1]`` if never crossed.
+        float: Linearly interpolated depth of the crossing, ``xi[0]`` if the profile
+            starts below ``level``, or ``xi[-1]`` if it never drops below it.
     """
     below = np.flatnonzero(theta < level)
     if below.size == 0:
@@ -105,7 +108,8 @@ def compute_reference() -> dict[str, object]:
     """Compute the golden reference profiles.
 
     Returns:
-        JSON-serialisable dictionary with the grid settings and one profile per case.
+        dict[str, object]: JSON-serialisable dictionary with a note, the grid
+            settings and one profile per case.
     """
     cases = {}
     for name, params in REFERENCE_CASES.items():
@@ -116,7 +120,10 @@ def compute_reference() -> dict[str, object]:
             d0=params.get("d0", 0.0),
             s_cvd=params.get("s_CVD", 0.0),
         )
-        cases[name] = {"params": params, "theta": sim.evaluate_at(REFERENCE_XI).tolist()}
+        cases[name] = {
+            "params": params,
+            "theta": sim.evaluate_at(REFERENCE_XI).tolist(),
+        }
     return {
         "_note": REFERENCE_NOTE,
         "AR": AR,
@@ -130,7 +137,9 @@ def compute_reference() -> dict[str, object]:
 def regenerate_reference():
     """Rewrite the golden reference file from the current solver."""
     REFERENCE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    REFERENCE_PATH.write_text(json.dumps(compute_reference(), indent=2) + "\n", encoding="utf-8")
+    REFERENCE_PATH.write_text(
+        json.dumps(compute_reference(), indent=2) + "\n", encoding="utf-8"
+    )
     print(f"Wrote {REFERENCE_PATH}")
 
 
@@ -143,7 +152,7 @@ class TestDoseBasedContinuumUnified(unittest.TestCase):
         cls.base = solve(BASE_S0, BASE_K)
 
     def test_result_dict_and_shapes(self):
-        """The solver returns ``xi``/``theta`` of length N and stores consistent state."""
+        """The solver returns length-N ``xi``/``theta`` and keeps consistent state."""
         sim = DoseBasedContinuumUnified(sticking_prob=BASE_S0, dim_dose=BASE_K, AR=AR)
         result = sim.solve_transient(BASE_K, N=N_GRID, num_time_steps=NUM_TIME_STEPS)
         self.assertEqual(set(result), {"xi", "theta"})
@@ -167,7 +176,7 @@ class TestDoseBasedContinuumUnified(unittest.TestCase):
         np.testing.assert_array_equal(self.base.h_cvd, 0.0)
 
     def test_front_inside_channel(self):
-        """The baseline front lies well inside the channel, so the profile is informative."""
+        """The baseline front lies well inside the channel (an informative profile)."""
         x50 = front_position(self.base.xi, self.base.theta_total)
         self.assertGreater(x50, 0.2)
         self.assertLess(x50, 0.8)
@@ -180,7 +189,8 @@ class TestDoseBasedContinuumUnified(unittest.TestCase):
     def test_more_dose_penetrates_deeper(self):
         """A larger dose moves the growth front deeper into the channel."""
         fronts = [
-            front_position(self.base.xi, solve(BASE_S0, k).theta_total) for k in (0.03, 0.1, 0.3)
+            front_position(self.base.xi, solve(BASE_S0, k).theta_total)
+            for k in (0.03, 0.1, 0.3)
         ]
         self.assertTrue(np.all(np.diff(fronts) > 0.05), fronts)
 
@@ -188,7 +198,8 @@ class TestDoseBasedContinuumUnified(unittest.TestCase):
         """A larger ``s0`` at fixed dose gives a steeper front.
 
         In this dose normalisation the penetration depth is set mainly by the dose
-        (diffusion-limited), while ``s0`` controls the decay length ``~ 1/(AR sqrt(s0))``.
+        (diffusion-limited), while ``s0`` controls the decay length
+        ``~ 1/(AR sqrt(s0))``.
         """
         slopes = []
         for s0 in (1e-4, 1e-3, 1e-2):
@@ -212,7 +223,9 @@ class TestDoseBasedContinuumUnified(unittest.TestCase):
         sim = solve(BASE_S0, BASE_K, s_cvd=s_cvd)
         self.assertGreater(sim.theta_total[0], 1.0)
         # precursor concentration is 1 at the entrance and the cvd update is exact there
-        np.testing.assert_allclose(sim.h_cvd[0], 0.75 * AR**2 * s_cvd * BASE_K, rtol=1e-9)
+        np.testing.assert_allclose(
+            sim.h_cvd[0], 0.75 * AR**2 * s_cvd * BASE_K, rtol=1e-9
+        )
         self.assertTrue(np.all(sim.theta_ald <= 1.0))
         # cvd consumes precursor too, so the ald front ends up shallower
         self.assertLess(
@@ -221,11 +234,13 @@ class TestDoseBasedContinuumUnified(unittest.TestCase):
         )
 
     def test_desorption_lowers_coverage(self):
-        """Desorption lowers coverage to the Langmuir value ``s0/(s0 + d0)`` at the entrance."""
+        """Desorption lowers entrance coverage to the Langmuir ``s0/(s0 + d0)``."""
         d0 = 1e-5
         sim = solve(BASE_S0, BASE_K, d0=d0)
         self.assertTrue(np.all(sim.theta_total <= self.base.theta_total + 1e-12))
-        np.testing.assert_allclose(sim.theta_ald[0], BASE_S0 / (BASE_S0 + d0), rtol=1e-6)
+        np.testing.assert_allclose(
+            sim.theta_ald[0], BASE_S0 / (BASE_S0 + d0), rtol=1e-6
+        )
 
     def test_evaluate_at_before_solve_raises(self):
         """``evaluate_at`` refuses to interpolate before a solve."""
@@ -237,7 +252,9 @@ class TestDoseBasedContinuumUnified(unittest.TestCase):
         """``evaluate_at`` reproduces grid values on grid points."""
         idx = [0, 37, 120, N_GRID - 1]
         np.testing.assert_allclose(
-            self.base.evaluate_at(self.base.xi[idx]), self.base.theta_total[idx], rtol=1e-12
+            self.base.evaluate_at(self.base.xi[idx]),
+            self.base.theta_total[idx],
+            rtol=1e-12,
         )
 
 
@@ -248,11 +265,11 @@ class TestSolverStepCount(unittest.TestCase):
         """Count the linear solves performed by ``solve_transient``.
 
         Args:
-            target_dose: Target dose passed to the solver.
-            num_time_steps: Requested number of dose steps.
+            target_dose (float): Target dose passed to the solver.
+            num_time_steps (int): Requested number of dose steps.
 
         Returns:
-            Number of ``spsolve`` calls.
+            int: Number of ``spsolve`` calls.
         """
         sim = DoseBasedContinuumUnified(sticking_prob=BASE_S0, dim_dose=target_dose)
         with mock.patch("BAPAO.physics.spsolve", wraps=spsolve) as spy:
@@ -264,10 +281,12 @@ class TestSolverStepCount(unittest.TestCase):
         self.assertEqual(self.count_steps(0.1, 200), 200)
 
     def test_step_count_with_float_accumulation(self):
-        """Doses that used to overshoot by one step (float accumulation) take exactly N steps."""
+        """Doses that once overshot by one step (float accumulation) take exactly N."""
         for target_dose, num_time_steps in [(3.3, 1000), (0.01, 1000), (0.7, 300)]:
             with self.subTest(target_dose=target_dose, num_time_steps=num_time_steps):
-                self.assertEqual(self.count_steps(target_dose, num_time_steps), num_time_steps)
+                self.assertEqual(
+                    self.count_steps(target_dose, num_time_steps), num_time_steps
+                )
 
 
 class TestPhysicsModel(unittest.TestCase):
@@ -289,7 +308,8 @@ class TestPhysicsModel(unittest.TestCase):
             BASE_S0, BASE_K, r=1e-4, d0=1e-5, s_cvd=1e-6, num_time_steps=1000
         ).evaluate_at(np.asarray(xi))
         np.testing.assert_allclose(theta, expected, rtol=1e-12)
-        # s_CVD is forwarded, so the entrance exceeds the desorption-limited ALD coverage
+        # s_CVD is forwarded, so the entrance exceeds the desorption-limited ALD
+        # coverage
         self.assertGreater(theta[0], 1.0)
 
     def test_evaluate_requires_s0_and_k(self):
@@ -314,7 +334,9 @@ class TestPhysicsFitterConsistency(unittest.TestCase):
         result = sim.solve_transient(target_dose=BASE_K)
         with contextlib.redirect_stdout(io.StringIO()):
             _, fitted = FitModule().fit_profile(result["xi"], result["theta"])
-        np.testing.assert_allclose(fitted["sticking_prob"], BASE_S0, rtol=CONSISTENCY_S0_RTOL)
+        np.testing.assert_allclose(
+            fitted["sticking_prob"], BASE_S0, rtol=CONSISTENCY_S0_RTOL
+        )
 
 
 class TestGoldenReference(unittest.TestCase):
