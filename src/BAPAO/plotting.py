@@ -113,7 +113,8 @@ def plot_pairwise_posteriors(
 
     n_params = samples.shape[1]
 
-    map_array = results["map"]
+    # without a results dict there is no MAP; plot_posterior_2d then estimates one from a KDE
+    map_array = results.get("map") if results is not None else None
 
     # Adaptive visualization based on parameter count
     if n_params == 1:

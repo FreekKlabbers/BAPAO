@@ -262,8 +262,6 @@ class TestPairwisePosteriors(PlottingTestCase):
         with self.assertRaises(ValueError):
             plot_pairwise_posteriors(show_plot=False)
 
-    # bug: the samples/parameter_names path still indexes results["map"] and raises TypeError
-    @unittest.expectedFailure
     def test_samples_without_results(self):
         """Samples and parameter names can be passed instead of a results dict."""
         fig = plot_pairwise_posteriors(

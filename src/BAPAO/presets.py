@@ -125,7 +125,8 @@ def gaussian_observation(observed, sigma, predictor, *, transform=None, name: st
         Measurement noise standard deviation.
     predictor : callable
         Function that predicts the observable given parameters.
-        Called as predictor(**param_dict).
+        Called as predictor(model, params), where params maps each parameter name to a
+        (n_walkers,) array; returns (n_walkers,) or (n_walkers, n_observed).
     transform : callable, optional
         Transformation function applied to parameters before prediction.
     name : str, optional
@@ -141,7 +142,7 @@ def gaussian_observation(observed, sigma, predictor, *, transform=None, name: st
     >>> obs = gaussian_observation(
     ...     observed=0.5,
     ...     sigma=0.05,
-    ...     predictor=lambda x: x**2,
+    ...     predictor=lambda model, params: params['s0'] ** 2,
     ...     name='quadratic_measurement'
     ... )
     """

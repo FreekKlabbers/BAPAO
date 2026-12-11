@@ -351,6 +351,28 @@ class TestLogPosterior(unittest.TestCase):
         self.assertTrue(np.all(np.isneginf(posterior)))
         self.assertEqual(term.batch_sizes, [])
 
+    def test_term_with_wrong_shape_raises(self):
+        """A term returning one value for the whole batch is rejected, not broadcast."""
+
+        class LumpingTerm(RecordingTerm):
+            """Likelihood term that returns a single value for all walkers."""
+
+            def log_likelihood_vectorized(self, model: object, params: Mapping[str, np.ndarray]):
+                """Return a shape (1,) log-likelihood.
+
+                Args:
+                    model: Ignored.
+                    params: Parameter batch.
+
+                Returns:
+                    Array holding one value.
+                """
+                return np.array([-1.0])
+
+        theta = np.array([[-3.0, 0.0], [-2.0, -1.0]])
+        with self.assertRaisesRegex(ValueError, "returned shape"):
+            log_posterior_vectorized(theta, thermal_config(), None, [LumpingTerm()])
+
 
 class TestBicAndObservationCount(unittest.TestCase):
     """Tests for compute_bic and observation_count."""

@@ -176,18 +176,19 @@ class TestProfileObservation(unittest.TestCase):
         """A predictor callable is used instead of model.evaluate."""
         received: list[dict[str, np.ndarray]] = []
 
-        def predictor(model: object, params: dict[str, np.ndarray]) -> np.ndarray:
+        def predictor(model: object, params: dict[str, np.ndarray], xi: np.ndarray) -> np.ndarray:
             """Return a constant prediction and record the call.
 
             Args:
                 model: Model passed through by the likelihood.
                 params: Parameter batch.
+                xi: Depths to predict at.
 
             Returns:
-                Constant 0.5 predictions of shape (n_walkers, n_obs).
+                Constant 0.5 predictions of shape (n_walkers, n_xi).
             """
             received.append(params)
-            return np.full((len(params["s0"]), FULL_XI.size), 0.5)
+            return np.full((len(params["s0"]), xi.size), 0.5)
 
         params = make_params(3)
         obs = ProfileObservation(FULL_XI, self.theta, SIGMA, predictor=predictor)
@@ -261,15 +262,17 @@ class TestProfileObservationCensoring(unittest.TestCase):
         obs = ProfileObservation(STOPPED_XI, STOPPED_THETA, SIGMA, full_xi=full_xi)
         np.testing.assert_array_equal(obs._get_censor_depths(), [0.4, 0.6, 0.8, 1.0])
 
-    # bug: `theta_at_max_depth >= 0.1` is an array inside `or`, so a repeated deepest xi raises
-    # "truth value of an array ... is ambiguous" instead of detecting the early stop
-    @unittest.expectedFailure
     def test_duplicate_max_depth_points(self):
         """Repeated measurements at the deepest point still trigger censoring."""
         obs = ProfileObservation([0.0, 0.1, 0.3, 0.3], [1.0, 0.5, 0.0, 0.0], SIGMA)
         depths = obs._get_censor_depths()
         self.assertIsNotNone(depths)
         self.assertTrue(np.all(depths > 0.3))
+
+    def test_duplicate_max_depth_with_high_repeat_is_not_censored(self):
+        """If any repeat at the deepest xi still shows coverage, the tail is not censored."""
+        obs = ProfileObservation([0.0, 0.1, 0.3, 0.3], [1.0, 0.5, 0.0, 0.4], SIGMA)
+        self.assertIsNone(obs._get_censor_depths())
 
     def test_censoring_term_matches_scipy(self):
         """The censored log-likelihood adds norm.logcdf((censor_value - pred) / sigma[-1])."""
@@ -322,25 +325,25 @@ class TestProfileObservationCensoring(unittest.TestCase):
         self.assertEqual(result.shape, (1,))
         np.testing.assert_allclose(result, expected)
 
-    # bug: with a custom predictor the censoring term reuses the measured-depth predictions
-    # (predictor(model, params) has no depth argument), so it sums len(xi_obs) logcdf terms at
-    # the wrong depths instead of len(censor_depths) terms; no error is raised, values are wrong
-    @unittest.expectedFailure
     def test_custom_predictor_censoring_matches_default_path(self):
         """A predictor equivalent to model.evaluate gives the same censored likelihood."""
         params = make_params(3)
 
-        def predictor(model: FakeModel, batch: dict[str, np.ndarray]) -> np.ndarray:
-            """Mirror the default evaluate call on the measured depths.
+        requested: list[np.ndarray] = []
+
+        def predictor(model: FakeModel, batch: dict[str, np.ndarray], xi: np.ndarray) -> np.ndarray:
+            """Mirror the default evaluate call and record the requested depths.
 
             Args:
                 model: Fake model.
                 batch: Parameter batch.
+                xi: Depths to predict at.
 
             Returns:
-                Model prediction at xi_obs.
+                Model prediction at xi.
             """
-            return model.evaluate(STOPPED_XI, **batch)[1]
+            requested.append(np.asarray(xi))
+            return model.evaluate(xi, **batch)[1]
 
         default = ProfileObservation(STOPPED_XI, STOPPED_THETA, SIGMA)
         custom = ProfileObservation(STOPPED_XI, STOPPED_THETA, SIGMA, predictor=predictor)
@@ -348,6 +351,30 @@ class TestProfileObservationCensoring(unittest.TestCase):
             custom.log_likelihood_vectorized(FakeModel(), params),
             default.log_likelihood_vectorized(FakeModel(), params),
         )
+        # the predictor is asked for the measured depths and then for the censor depths
+        self.assertEqual(len(requested), 2)
+        np.testing.assert_array_equal(requested[0], STOPPED_XI)
+        np.testing.assert_array_equal(requested[1], custom._get_censor_depths())
+
+    def test_prediction_with_wrong_shape_raises(self):
+        """A prediction that fits neither the walkers nor the depths fails loudly."""
+
+        def predictor(model: object, batch: dict[str, np.ndarray], xi: np.ndarray) -> np.ndarray:
+            """Return one column too many.
+
+            Args:
+                model: Unused model.
+                batch: Parameter batch.
+                xi: Depths to predict at.
+
+            Returns:
+                Zeros of shape (n_walkers, n_xi + 1).
+            """
+            return np.zeros((len(batch["s0"]), xi.size + 1))
+
+        obs = ProfileObservation(FULL_XI, np.zeros_like(FULL_XI), SIGMA, predictor=predictor)
+        with self.assertRaisesRegex(ValueError, "Prediction has shape"):
+            obs.log_likelihood_vectorized(None, make_params(3))
 
 
 class TestGaussianObservation(unittest.TestCase):
@@ -389,10 +416,6 @@ class TestGaussianObservation(unittest.TestCase):
         np.testing.assert_allclose(result, expected)
         self.assertEqual(obs.num_observations, 1)
 
-    # bug: for a scalar `observed`, a 1D per-walker prediction (the documented usage) is reshaped
-    # by _broadcast_prediction to (1, n_walkers), so walkers are summed as if they were
-    # observations and a shape (1,) result is returned (mcmc then broadcasts it to every walker)
-    @unittest.expectedFailure
     def test_scalar_observation_matches_scipy(self):
         """A scalar observable reproduces the normal log-density per walker."""
         params = make_params(5)
@@ -401,6 +424,12 @@ class TestGaussianObservation(unittest.TestCase):
         expected = norm.logpdf(2.0, loc=params["s0"] * params["k"], scale=0.3)
         self.assertEqual(result.shape, (5,))
         np.testing.assert_allclose(result, expected)
+
+    def test_shared_prediction_is_broadcast_to_walkers(self):
+        """A prediction that ignores the parameters gives the same value for every walker."""
+        obs = GaussianObservation(observed=2.0, sigma=0.3, predictor=lambda model, params: 1.0)
+        result = obs.log_likelihood_vectorized(None, make_params(4))
+        np.testing.assert_allclose(result, np.full(4, norm.logpdf(2.0, loc=1.0, scale=0.3)))
 
     def test_vector_observation_matches_scipy(self):
         """Multiple observables with per-entry sigma are summed."""

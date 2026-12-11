@@ -228,7 +228,14 @@ def log_likelihood_vectorized(
     total_log_like = np.zeros(n_walkers)
 
     for observation in observations:
-        total_log_like += observation.log_likelihood_vectorized(model, params)
+        log_like = np.asarray(observation.log_likelihood_vectorized(model, params), dtype=float)
+        # `+=` would silently broadcast a (1,) result onto every walker
+        if log_like.shape != (n_walkers,):
+            raise ValueError(
+                f"Likelihood term {type(observation).__name__} returned shape {log_like.shape}, "
+                f"expected ({n_walkers},)."
+            )
+        total_log_like += log_like
 
     return total_log_like
 
