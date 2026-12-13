@@ -1,4 +1,15 @@
-from BAPAO._version import __version__
+"""BAPAO: Bayesian ALD Parameter Assessment & Optimisation.
+
+Estimates ALD process parameters (sticking probability s0, dimensionless dose k,
+recombination r, desorption d0, CVD sticking s_CVD) from growth profiles measured
+in lateral high-aspect-ratio structures. It combines a physics-based continuum
+model and neural network surrogates of it with priors, likelihoods and MCMC
+sampling, and offers double-exponential fits, model comparison by BIC,
+uncertainty calibration and plotting helpers.
+"""
+
+from importlib.metadata import version
+
 from BAPAO.constraints import (
     constraint_s0_gt_d0,
     constraint_s0_gt_s_cvd,
@@ -46,7 +57,11 @@ from BAPAO.registry import (
     register_model_spec,
 )
 from BAPAO.surrogates import SurrogateModel
+from BAPAO.uncertainty import UNCERTAINTY_SCALES, calibrate_uncertainty_scale
 from BAPAO.utils import load_experimental_profile_csv
+
+# read from the installed package metadata, which hatch-vcs fills in from the git tag
+__version__ = version("BAPAO")
 
 __all__ = [
     "__version__",
@@ -104,6 +119,9 @@ __all__ = [
     "register_model_spec",
     # surrogates
     "SurrogateModel",
+    # uncertainty
+    "UNCERTAINTY_SCALES",
+    "calibrate_uncertainty_scale",
     # utils
     "load_experimental_profile_csv",
 ]

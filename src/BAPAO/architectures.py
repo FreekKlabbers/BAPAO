@@ -1,3 +1,8 @@
+"""Neural-network architecture for the surrogate models.
+
+Importing this module sets the global Keras mixed-precision policy to float32.
+"""
+
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -6,11 +11,10 @@ import keras
 import tensorflow as tf
 
 # CVD models need float32 to avoid NaN loss values during training.
-# Their input ranges are wide enough that extra precision helps avoid underflow and overflow.
+# Their input ranges are wide enough that extra precision helps avoid underflow
+# and overflow.
+# mixed_float16 is faster, but not stable enough for the CVD models.
 tf.keras.mixed_precision.set_global_policy("float32")
-
-# Faster, but not stable enough for the CVD models.
-# tf.keras.mixed_precision.set_global_policy("mixed_float16")
 
 
 def build_parameterized_dnn(
@@ -18,8 +22,41 @@ def build_parameterized_dnn(
     width: int = 128,
     depth: int = 5,
 ):
+    """Build a fully connected surrogate network and initialise its weights.
+
+    The network maps one row per (depth, parameter set) to one predicted profile
+    value. Input column 0 is the normalised depth xi, column 1 is log10(k) (the
+    caller, e.g. SurrogateModel.evaluate, takes the log10), and the remaining
+    columns are the other model columns in linear space, which the network
+    log-transforms itself. Only the column order is used: the network assumes
+    the first model column is k. The output layer starts with zero weights and
+    a bias of 0.5, so an untrained network predicts 0.5 everywhere.
+
+    Args:
+        model_columns (Sequence[str]): Names of the parameter input columns,
+            without xi, in the order the inputs use (e.g. ("k", "s0", "d0")).
+        width (int): Number of units in each hidden layer.
+        depth (int): Number of hidden GELU layers.
+
+    Returns:
+        keras.Model: The ParameterizedDNN, already called once on a zero batch
+            of shape (1, 1 + len(model_columns)) so its weights exist.
+    """
+
     class ParameterizedDNN(keras.Model):
+        """Fully connected network with fixed input scaling.
+
+        Attributes:
+            model_columns (tuple[str, ...]): Names of the parameter input
+                columns, without xi.
+            width (int): Number of units in each hidden layer.
+            depth (int): Number of hidden layers.
+            hidden (list[keras.layers.Dense]): The hidden GELU layers.
+            out (keras.layers.Dense): The float32 output layer with one unit.
+        """
+
         def __init__(self):
+            """Create the hidden and output layers from the enclosing settings."""
             super().__init__()
             self.model_columns = tuple(model_columns)
             self.width = width
@@ -45,6 +82,20 @@ def build_parameterized_dnn(
             )
 
         def call(self, inputs):
+            """Scale the inputs and run them through the network.
+
+            xi is mapped with (xi - 0.5) * 2 and log10(k) with
+            (log10(k) + 2.5) / 2.5. Any further columns are clipped at 1e-10,
+            then mapped with (ln(p) + 11.5) / 5.
+
+            Args:
+                inputs (tf.Tensor): Batch of shape (n_rows, 1 + n_model_columns)
+                    holding xi, log10(k) and the other parameters, in that
+                    order.
+
+            Returns:
+                tf.Tensor: Predictions of shape (n_rows, 1).
+            """
             xi = inputs[:, 0:1]
             k_log = inputs[:, 1:2]
 

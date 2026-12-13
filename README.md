@@ -4,7 +4,7 @@
 
 BAPAO implements the physics-informed Bayesian inference framework presented in:
 
-> **Physics-Informed Bayesian Estimation of Physical Parameters for Atomic Layer Deposition**
+> Physics-Informed Bayesian Inference for Conformality Studies of Atomic Layer Deposition
 
 Using experimental growth profiles, BAPAO can estimate:
 
@@ -16,7 +16,7 @@ Using experimental growth profiles, BAPAO can estimate:
 The package combines a fast analytical double-exponential fit with Bayesian Markov Chain Monte Carlo (MCMC) inference to obtain parameter estimates together with calibrated uncertainty intervals.
 
 <!-- <p align="center">
-  <img src="https://github.com/Frakert/BAPAO/blob/main/assets/BAPAO%20Logo.png" width="600" alt="BAPAO Logo">
+  <img src="https://github.com/FreekKlabbers/BAPAO/blob/main/assets/BAPAO%20Logo.png" width="600" alt="BAPAO Logo">
 </p> -->
 
 ---
@@ -27,24 +27,43 @@ The package combines a fast analytical double-exponential fit with Bayesian Mark
 * Physics-informed MCMC sampling
 * Double-exponential fitting of LHAR saturation profiles
 * Simultaneous fitting of multiple experimental observations
-* Support for thermal ALD and PEALD
-* Uncertainty quantification through posterior distributions
+* Support for thermal ALD and Plasma-Enhanced ALD
+* Support for non-ideal ALD; CVD-like growth and desorption
+* Uncertainty quantification through posterior distributions, with calibrated uncertainty scaling
 * Extensible framework for additional ALD process models
 
 ---
 
 ## Installation
 
-Clone the repository and create the Conda environment:
+BAPAO uses [uv](https://docs.astral.sh/uv/) and needs Python 3.11 or 3.12 (uv installs a suitable Python if you don't have one). Clone the repository and create the environment:
 
 ```bash
-git clone https://github.com/Frakert/BAPAO.git
+git clone https://github.com/FreekKlabbers/BAPAO.git
 cd BAPAO
-conda env create -f environment.yml
-conda activate bapao
+uv sync
 ```
 
-This installs all required dependencies and sets up a dedicated Conda environment.
+This creates a `.venv` with BAPAO installed in editable mode, all dependencies pinned in `uv.lock`, and `ipykernel` so the example notebooks run (select the `.venv` kernel).
+
+### Dependencies
+
+* `numpy`, `scipy`: numerics and the finite-difference physics solver
+* `emcee` (with `tqdm` for progress bars): ensemble MCMC sampling
+* `tensorflow`, `keras`, `h5py`: loading and evaluating the bundled surrogate networks (`tensorflow-intel` on Windows)
+* `matplotlib`: plotting
+
+### Running the tests
+
+```bash
+uv run python -m unittest discover -s tests -v
+```
+
+The same tests run on GitHub Actions for every push and pull request (Linux, Windows and macOS), together with a ruff lint and format check (`uvx ruff check src tests`, `uvx ruff format --check src tests`).
+
+### Uncertainty scaling
+
+Raw MCMC posteriors are overconfident, because the surrogate is treated as exact and the noise as Gaussian. `run_mcmc` therefore also reports each posterior standard deviation multiplied by a factor λ (`results["posterior_std_scaled"]`). λ is calibrated per parameter combination on synthetic profiles, so that 95% of the errors fall within two scaled standard deviations; `calibrate_uncertainty_scale` computes it from such a validation run. The calibrated values live in `BAPAO.UNCERTAINTY_SCALES`, or can be passed per run with `run_mcmc(..., uncertainty_scale={"s0": lambda_s0, "k": lambda_k})`. Without a calibration λ is 1 and `run_mcmc` says so.
 
 ---
 
@@ -97,4 +116,4 @@ please open an issue or submit a pull request.
 
 ## License
 
-See the `LICENSE` file for licensing information.
+See the `LICENSE.txt` file for licensing information.

@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Bayesian inference for parameterized ALD with modular MCMC and surrogate models"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.9,<3.13"
+requires-python = ">=3.11,<3.13"
 
 classifiers = [
     "License :: OSI Approved :: MIT License",
@@ -18,35 +18,27 @@ classifiers = [
 
 dependencies = [
     "emcee>=3.1.0",
+    "h5py>=3.0.0",
+    "keras>=3.0,<4",
     "matplotlib>=3.10.0",
     "numpy>=1.26,<2.1",
     "scipy>=1.11,<1.14",
-    "pandas>=2.1,<2.3",
-    "scikit-learn>=1.0.0",
     "tensorflow>=2.15,<2.17",
-    "tensorflow-probability>=0.20.0",
-    "h5py>=3.0.0",
-    "tqdm>=4.66"
+    # on Windows the tensorflow wheel is an empty shim that pulls in tensorflow-intel at
+    # install time; uv locks one metadata set for all platforms and misses it, so list it here
+    "tensorflow-intel>=2.15,<2.17; sys_platform == 'win32'",
+    "tqdm>=4.66",
 ]
 
-[project.optional-dependencies]
+# installed by `uv sync` by default; needed to run the example notebooks
+[dependency-groups]
 dev = [
-    "ruff>=0.0.280",
-    "pytest>=7.0.0",
-    "ipython>=8.0.0",
-]
-
-viz = [
-    "seaborn>=0.13.0",
-    "corner>=2.0.0",
+    "ipykernel>=6.0",
 ]
 
 [tool.hatch.version]
 source = "vcs"
 fallback-version = "0.1.0dev"
-
-[tool.hatch.build.hooks.vcs]
-version-file = "./src/BAPAO/_version.py"
 
 [tool.hatch.build.targets.wheel]
 packages = [
@@ -65,16 +57,16 @@ include = [
     "/pyproject.toml",
 ]
 
-[tool.hatch.envs.default]
-dependencies = [
-    "ipykernel",
-    "ipython",
-]
-
 [tool.ruff]
-target-version = "py39"
-line-length = 100
+target-version = "py311"
+line-length = 88
 exclude = ["*.ipynb"]
 
 [tool.ruff.lint]
-extend-select = ["F", "E", "W", "UP", "B", "C4", "SIM", "RUF"]
+extend-select = ["F", "E", "W", "I", "UP", "B", "C4", "SIM", "RUF"]
+# the package keeps its CamelCase/acronym name
+ignore = ["N999"]
+
+[tool.ruff.lint.per-file-ignores]
+# __all__ is alphabetised within groups, one group per module
+"src/BAPAO/__init__.py" = ["RUF022"]
