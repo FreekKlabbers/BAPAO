@@ -40,7 +40,6 @@ def canonicalize_param_names(names: Sequence[str]) -> tuple[str, ...]:
     unknown = sorted(set(unique_names) - set(USER_PARAM_ORDER))
     if unknown:
         raise ValueError(f"Unknown parameters: {unknown}")
-
     missing = [name for name in REQUIRED_PARAMS if name not in unique_names]
     if missing:
         raise ValueError(f"Missing required parameters: {missing}")

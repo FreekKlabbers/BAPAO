@@ -98,6 +98,12 @@ Paper: [Publication link coming soon]
 
 ---
 
+## Supporting Scripts
+BAPAO is intended as a user-facing repository. Things that are not of direct use to a day-to-day user have been left out to simplify things and keep the library light.
+However, for scientific details the information contained here might be insufficient. If one would like to know more about the training procedure of the Neural Networks, the data generation, the validation of large runs etc.
+For this we have a repository with all the supporting scripts from which BAPAO was distilled.
+This repository can be found here: [BAPAO Supporting Scripts](https://github.com/FreekKlabbers/BAPAO-supporting-scripts)
+
 ## Contributing
 
 Contributions are very welcome.
