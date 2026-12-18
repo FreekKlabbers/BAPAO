@@ -700,7 +700,7 @@ def run_mcmc(
         flat_samples_log, [16, 50, 84], axis=0
     )
 
-    # convert endpoints to linear space — percentiles transform correctly under monotonic maps
+    # back to linear space: percentiles survive monotonic maps unchanged
     lower = 10**lower_log
     median = 10**median_log
     upper = 10**upper_log
@@ -718,7 +718,7 @@ def run_mcmc(
         name: {
             "median": median_log[i],
             "minus": median_log[i] - lower_log[i],
-            "plus": upper_log[i] - lower_log[i],
+            "plus": upper_log[i] - median_log[i],
         }
         for i, name in enumerate(config["names"])
     }
