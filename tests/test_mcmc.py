@@ -9,9 +9,11 @@ import io
 import time
 import unittest
 from collections.abc import Callable, Mapping
+from unittest.mock import patch
 
 import numpy as np
 
+from BAPAO import uncertainty
 from BAPAO.likelihoods import GaussianObservation, ProfileObservation
 from BAPAO.mcmc import (
     _build_initial_positions,
@@ -563,10 +565,12 @@ class TestRunMcmc(unittest.TestCase):
         np.testing.assert_allclose(
             results["posterior_std_log"], results["samples_log"].std(axis=0)
         )
-        # no calibration for (s0, k) is registered in the tests, so lambda is 1
-        np.testing.assert_array_equal(results["uncertainty_scale"], [1.0, 1.0])
-        np.testing.assert_array_equal(
-            results["posterior_std_scaled"], results["posterior_std"]
+        # (s0, k) has a calibrated lambda, applied in sampling order
+        table = uncertainty.UNCERTAINTY_SCALES[("k", "s0")]
+        expected_scale = [table["s0"], table["k"]]
+        np.testing.assert_array_equal(results["uncertainty_scale"], expected_scale)
+        np.testing.assert_allclose(
+            results["posterior_std_scaled"], results["posterior_std"] * expected_scale
         )
         self.assertEqual(
             results["sampler"].get_chain().shape, (SMALL_NSTEPS, SMALL_NWALKERS, 2)
@@ -728,6 +732,7 @@ class TestRunMcmc(unittest.TestCase):
         """Without a calibration, run_mcmc says that the std is unscaled."""
         stdout = io.StringIO()
         with (
+            patch.dict(uncertainty.UNCERTAINTY_SCALES, clear=True),
             contextlib.redirect_stderr(io.StringIO()),
             contextlib.redirect_stdout(stdout),
         ):
@@ -742,6 +747,30 @@ class TestRunMcmc(unittest.TestCase):
                 random_state=RANDOM_STATE,
             )
         self.assertIn("No uncertainty scale calibrated", stdout.getvalue())
+
+    def test_unidentifiable_combination_prints_note(self):
+        """A combination the paper found unidentifiable is flagged and not scaled."""
+        config = make_config(
+            names=["s0", "k"], bounds=BOUNDS, fixed_params={"r": 1e-3, "d0": 1e-6}
+        )
+        stdout = io.StringIO()
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            contextlib.redirect_stdout(stdout),
+        ):
+            results = run_mcmc(
+                model=FakeThermalModel(),
+                config=config,
+                xi_obs=self.xi,
+                theta_obs=self.theta_obs,
+                theta_sigma=NOISE_SIGMA,
+                nwalkers=SMALL_NWALKERS,
+                nsteps=5,
+                random_state=RANDOM_STATE,
+            )
+        self.assertIn("is unidentifiable", stdout.getvalue())
+        self.assertIn("No uncertainty scale calibrated", stdout.getvalue())
+        np.testing.assert_array_equal(results["uncertainty_scale"], [1.0, 1.0])
 
     def test_bad_uncertainty_scale_fails_before_sampling(self):
         """A lambda for a parameter that is not sampled raises before any step."""

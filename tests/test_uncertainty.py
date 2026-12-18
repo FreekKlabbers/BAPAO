@@ -5,7 +5,14 @@ import unittest
 import numpy as np
 
 from BAPAO import uncertainty
-from BAPAO.uncertainty import calibrate_uncertainty_scale, resolve_uncertainty_scale
+from BAPAO.parameters import PARAM_ORDER
+from BAPAO.uncertainty import (
+    UNCERTAINTY_SCALES,
+    UNIDENTIFIABLE_COMBINATIONS,
+    calibrate_uncertainty_scale,
+    is_identifiable_combination,
+    resolve_uncertainty_scale,
+)
 
 RANDOM_STATE = 42
 N_RUNS = 20_000
@@ -71,8 +78,9 @@ class TestResolveUncertaintyScale(unittest.TestCase):
     """Tests for ``resolve_uncertainty_scale`` and the ``UNCERTAINTY_SCALES`` table."""
 
     def setUp(self):
-        """Snapshot the global calibration table so each test can modify it."""
+        """Snapshot the global calibration table and start each test with it empty."""
         self.saved_table = dict(uncertainty.UNCERTAINTY_SCALES)
+        uncertainty.UNCERTAINTY_SCALES.clear()
 
     def tearDown(self):
         """Restore the global calibration table."""
@@ -124,6 +132,55 @@ class TestResolveUncertaintyScale(unittest.TestCase):
         for bad in ({"r": 2.0}, {"s0": 0.0}, {"k": -1.0}):
             with self.subTest(scale=bad), self.assertRaises(ValueError):
                 resolve_uncertainty_scale(["s0", "k"], ["s0", "k"], bad)
+
+
+class TestCalibrationTable(unittest.TestCase):
+    """Checks on the calibrated lambda values shipped in ``UNCERTAINTY_SCALES``."""
+
+    def test_identifiable_combinations_are_calibrated(self):
+        """The five combinations the paper evaluates each have a lambda."""
+        expected = {
+            frozenset({"k", "s0"}),
+            frozenset({"k", "s0", "r"}),
+            frozenset({"k", "s0", "d0"}),
+            frozenset({"k", "s0", "s_CVD"}),
+            frozenset({"k", "s0", "d0", "s_CVD"}),
+        }
+        self.assertEqual({frozenset(key) for key in UNCERTAINTY_SCALES}, expected)
+
+    def test_unidentifiable_combinations_have_no_lambda(self):
+        """Combinations the paper found unidentifiable are not calibrated."""
+        calibrated = {frozenset(key) for key in UNCERTAINTY_SCALES}
+        self.assertEqual(len(UNIDENTIFIABLE_COMBINATIONS), 3)
+        for combination in UNIDENTIFIABLE_COMBINATIONS:
+            with self.subTest(combination=sorted(combination)):
+                self.assertNotIn(combination, calibrated)
+                self.assertFalse(is_identifiable_combination(list(combination)))
+
+    def test_entries_cover_their_key_in_model_order(self):
+        """Each entry has one lambda > 1 per parameter, ordered k, s0, then the rest."""
+        model_order = PARAM_ORDER[1:]
+        for key, scales in UNCERTAINTY_SCALES.items():
+            with self.subTest(key=key):
+                self.assertEqual(tuple(scales), key)
+                self.assertEqual(list(key), [n for n in model_order if n in key])
+                # the paper reports lambda > 1 for every parameter combination
+                self.assertTrue(all(value > 1.0 for value in scales.values()))
+
+    def test_lookup_ignores_key_order(self):
+        """The canonical (s0, k, ...) order finds the entry written as (k, s0, ...)."""
+        scales, calibrated = resolve_uncertainty_scale(
+            ["s0", "k", "d0"], ["s0", "k", "d0"]
+        )
+        entry = UNCERTAINTY_SCALES[("k", "s0", "d0")]
+        np.testing.assert_array_equal(scales, [entry["s0"], entry["k"], entry["d0"]])
+        self.assertTrue(calibrated)
+
+    def test_identifiable_combinations(self):
+        """Thermal, plasma and single non-ideality combinations are identifiable."""
+        for names in (["s0", "k"], ["k", "s0", "r"], ["s0", "k", "d0", "s_CVD"]):
+            with self.subTest(names=names):
+                self.assertTrue(is_identifiable_combination(names))
 
 
 if __name__ == "__main__":

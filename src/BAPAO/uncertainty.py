@@ -7,6 +7,7 @@ that 95% of the errors fall within two (scaled) standard deviations.
 
 Key functions:
     calibrate_uncertainty_scale: Compute lambda from repeated synthetic runs.
+    is_identifiable_combination: Whether the paper found a combination identifiable.
     resolve_uncertainty_scale: Look up lambda per sampled parameter.
 """
 
@@ -18,10 +19,29 @@ import numpy as np
 
 from BAPAO.parameters import canonicalize_param_names
 
-# calibrated lambda per parameter, keyed by the model's full parameter combination in
-# canonical order, e.g. ("s0", "k") or ("s0", "k", "r"); fill with the values from the
-# synthetic validation, for example via calibrate_uncertainty_scale
-UNCERTAINTY_SCALES: dict[tuple[str, ...], dict[str, float]] = {}
+# lambda per parameter from the paper's synthetic validation (200 profile pairs per
+# combination), keyed by the model's full parameter combination; key order does not
+# matter for the lookup, and both keys and entries are written k, s0, then the rest
+UNCERTAINTY_SCALES: dict[tuple[str, ...], dict[str, float]] = {
+    ("k", "s0"): {"k": 2.080, "s0": 1.552},
+    ("k", "s0", "r"): {"k": 1.928, "s0": 1.781, "r": 3.053},
+    ("k", "s0", "d0"): {"k": 2.395, "s0": 2.651, "d0": 2.416},
+    ("k", "s0", "s_CVD"): {"k": 2.118, "s0": 1.929, "s_CVD": 1.441},
+    ("k", "s0", "d0", "s_CVD"): {
+        "k": 8.695,
+        "s0": 8.728,
+        "d0": 10.905,
+        "s_CVD": 24.137,
+    },
+}
+
+# recombination together with desorption and/or CVD growth is unidentifiable from two
+# profiles (paper, Table II), so these combinations get no lambda
+UNIDENTIFIABLE_COMBINATIONS: tuple[frozenset[str], ...] = (
+    frozenset({"k", "s0", "r", "d0"}),
+    frozenset({"k", "s0", "r", "s_CVD"}),
+    frozenset({"k", "s0", "r", "d0", "s_CVD"}),
+)
 
 
 def calibrate_uncertainty_scale(
@@ -76,6 +96,44 @@ def calibrate_uncertainty_scale(
     return np.quantile(standardised_errors, coverage, axis=0) / n_sigma
 
 
+def is_identifiable_combination(all_parameter_names: Sequence[str]) -> bool:
+    """Tell whether the paper found a parameter combination identifiable.
+
+    Args:
+        all_parameter_names (Sequence[str]): All model parameters (active and
+            fixed).
+
+    Returns:
+        bool: False for the combinations in UNIDENTIFIABLE_COMBINATIONS.
+
+    Raises:
+        ValueError: If a name is unknown or 's0' or 'k' is missing.
+    """
+    combination = frozenset(canonicalize_param_names(all_parameter_names))
+    return combination not in UNIDENTIFIABLE_COMBINATIONS
+
+
+def _table_entry(all_parameter_names: Sequence[str]) -> dict[str, float] | None:
+    """Find the UNCERTAINTY_SCALES entry for a parameter combination.
+
+    Args:
+        all_parameter_names (Sequence[str]): All model parameters (active and
+            fixed), in any order.
+
+    Returns:
+        dict[str, float] | None: Lambda per parameter, or None without a
+            calibration.
+
+    Raises:
+        ValueError: If a name is unknown or 's0' or 'k' is missing.
+    """
+    combination = set(canonicalize_param_names(all_parameter_names))
+    for key, scales in UNCERTAINTY_SCALES.items():
+        if set(key) == combination:
+            return scales
+    return None
+
+
 def resolve_uncertainty_scale(
     parameter_names: Sequence[str],
     all_parameter_names: Sequence[str],
@@ -105,8 +163,7 @@ def resolve_uncertainty_scale(
     """
     from_table = uncertainty_scale is None
     if from_table:
-        combination = canonicalize_param_names(all_parameter_names)
-        uncertainty_scale = UNCERTAINTY_SCALES.get(combination)
+        uncertainty_scale = _table_entry(all_parameter_names)
         if uncertainty_scale is None:
             return np.ones(len(parameter_names)), False
 

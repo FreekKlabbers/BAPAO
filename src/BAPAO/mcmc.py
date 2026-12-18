@@ -28,7 +28,7 @@ import numpy as np
 from BAPAO.likelihoods import LikelihoodTerm, coerce_likelihood_term
 from BAPAO.parameters import resolve_config_param_names, validate_config
 from BAPAO.priors import PriorTerm
-from BAPAO.uncertainty import resolve_uncertainty_scale
+from BAPAO.uncertainty import is_identifiable_combination, resolve_uncertainty_scale
 
 # ---------------------------------------------------------------------------
 # Parameter unpacking helpers
@@ -620,6 +620,11 @@ def run_mcmc(
     scales, calibrated = resolve_uncertainty_scale(
         config["names"], all_parameter_names, uncertainty_scale
     )
+    if not is_identifiable_combination(all_parameter_names):
+        print(
+            f"Parameter combination {tuple(all_parameter_names)} is unidentifiable "
+            "(paper, Table II): expect a poorly constrained posterior."
+        )
     if not calibrated:
         print(
             f"No uncertainty scale calibrated for {tuple(all_parameter_names)}: "

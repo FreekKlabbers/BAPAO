@@ -63,7 +63,7 @@ The same tests run on GitHub Actions for every push and pull request (Linux, Win
 
 ### Uncertainty scaling
 
-Raw MCMC posteriors are overconfident, because the surrogate is treated as exact and the noise as Gaussian. `run_mcmc` therefore also reports each posterior standard deviation multiplied by a factor λ (`results["posterior_std_scaled"]`). λ is calibrated per parameter combination on synthetic profiles, so that 95% of the errors fall within two scaled standard deviations; `calibrate_uncertainty_scale` computes it from such a validation run. The calibrated values live in `BAPAO.UNCERTAINTY_SCALES`, or can be passed per run with `run_mcmc(..., uncertainty_scale={"s0": lambda_s0, "k": lambda_k})`. Without a calibration λ is 1 and `run_mcmc` says so.
+Raw MCMC posteriors are overconfident, because the surrogate is treated as exact and the noise as Gaussian. `run_mcmc` therefore also reports each posterior standard deviation multiplied by a factor λ (`results["posterior_std_scaled"]`). λ is calibrated per parameter combination on synthetic profiles, so that 95% of the errors fall within two scaled standard deviations; `calibrate_uncertainty_scale` computes it from such a validation run. The calibrated values live in `BAPAO.UNCERTAINTY_SCALES`, or can be passed per run with `run_mcmc(..., uncertainty_scale={"s0": lambda_s0, "k": lambda_k})`. Without a calibration λ is 1 and `run_mcmc` says so. The shipped values cover the five combinations evaluated in the paper; (s0, k, r, d0), (s0, k, r, s_CVD) and (s0, k, r, d0, s_CVD) are unidentifiable, get no λ, and `run_mcmc` warns when they are used.
 
 ---
 
