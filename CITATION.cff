@@ -1,0 +1,51 @@
+cff-version: 1.2.0
+message: "If you use BAPAO, please cite both the software and the accompanying paper."
+type: software
+title: "BAPAO: Bayesian ALD Parameter Assessment & Optimisation"
+abstract: >-
+  BAPAO extracts the parameters that govern film conformality in atomic layer
+  deposition (sticking probability, recombination probability, dimensionless
+  dose and optional desorption and CVD-like growth) from depth profiles measured
+  in lateral high-aspect-ratio structures. It combines a double-exponential fit,
+  neural network surrogates of a continuum physics model and MCMC sampling with
+  calibrated uncertainties.
+authors:
+  - family-names: Klabbers
+    given-names: F.A.E.M.
+    affiliation: Eindhoven University of Technology
+    orcid: "https://orcid.org/0009-0006-1161-9898"
+repository-code: "https://github.com/FreekKlabbers/BAPAO"
+license: MIT
+version: 1.0.0
+# date-released: "2026-12-XX"  # fill in on release
+# doi: 10.5281/zenodo.XXXXXXX  # version DOI from Zenodo, fill in after the release
+keywords:
+  - atomic layer deposition
+  - ALD
+  - conformality
+  - sticking probability
+  - recombination probability
+  - Bayesian inference
+  - MCMC
+  - surrogate model
+  - high aspect ratio
+preferred-citation:
+  type: article
+  status: submitted
+  title: "Physics-Informed Bayesian Inference for Conformality Studies of Atomic Layer Deposition"
+  authors:
+    - family-names: Klabbers
+      given-names: F.A.E.M.
+      affiliation: Eindhoven University of Technology
+    - family-names: van Gurp
+      given-names: M.C.
+      affiliation: Eindhoven University of Technology
+    - family-names: Lee
+      given-names: J.
+      affiliation: Eindhoven University of Technology
+    - family-names: Kessels
+      given-names: W.M.M.
+      affiliation: Eindhoven University of Technology
+  year: 2026
+  # journal: ""
+  # doi: ""  # fill in after acceptance

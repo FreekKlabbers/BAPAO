@@ -1,6 +1,6 @@
 The MIT License (MIT)
 
-Copyright (c) 2011-2026 Plasma Materials Processing (PMP) Group at the Technical University of Eindhoven (TU/e)
+Copyright (c) 2026 Plasma & Materials Processing (PMP) group, Eindhoven University of Technology (TU/e)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

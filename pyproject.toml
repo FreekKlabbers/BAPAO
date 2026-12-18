@@ -5,15 +5,34 @@ build-backend = "hatchling.build"
 [project]
 name = "BAPAO"
 dynamic = ["version"]
-description = "Bayesian inference for parameterized ALD with modular MCMC and surrogate models"
+description = "Bayesian ALD Parameter Assessment & Optimisation: physics-informed Bayesian inference of ALD conformality parameters from LHAR depth profiles"
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE.txt"]
 requires-python = ">=3.11,<3.13"
+authors = [
+    { name = "F.A.E.M. Klabbers" },
+]
+keywords = [
+    "atomic layer deposition",
+    "ALD",
+    "conformality",
+    "sticking probability",
+    "recombination probability",
+    "Bayesian inference",
+    "MCMC",
+    "surrogate model",
+]
 
 classifiers = [
-    "License :: OSI Approved :: MIT License",
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Physics",
 ]
 
 dependencies = [
@@ -29,6 +48,12 @@ dependencies = [
     "tensorflow-intel>=2.15,<2.17; sys_platform == 'win32'",
     "tqdm>=4.66",
 ]
+
+[project.urls]
+Repository = "https://github.com/FreekKlabbers/BAPAO"
+Issues = "https://github.com/FreekKlabbers/BAPAO/issues"
+"Paper data" = "https://doi.org/10.5281/zenodo.20558613"
+# Paper = "https://doi.org/..."  # add after acceptance
 
 # installed by `uv sync` by default; needed to run the example notebooks
 [dependency-groups]
@@ -54,6 +79,8 @@ include = [
     "/tests",
     "/examples",
     "/README.md",
+    "/LICENSE.txt",
+    "/CITATION.cff",
     "/pyproject.toml",
 ]
 
