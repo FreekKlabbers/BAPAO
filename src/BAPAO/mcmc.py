@@ -696,12 +696,14 @@ def run_mcmc(
     posterior_std = np.std(flat_samples, axis=0)
     posterior_std_log = np.std(flat_samples_log, axis=0)
 
-    lower_log, median_log, upper_log = np.percentile(flat_samples_log, [16, 50, 84], axis=0)
+    lower_log, median_log, upper_log = np.percentile(
+        flat_samples_log, [16, 50, 84], axis=0
+    )
 
     # convert endpoints to linear space — percentiles transform correctly under monotonic maps
-    lower = 10 ** lower_log
-    median = 10 ** median_log
-    upper = 10 ** upper_log
+    lower = 10**lower_log
+    median = 10**median_log
+    upper = 10**upper_log
 
     param_uncertainty = {
         name: {
@@ -713,12 +715,12 @@ def run_mcmc(
     }
 
     parameter_uncertainty_log = {
-    name: {
-        "median": median_log[i],
-        "minus": median_log[i] - lower_log[i],
-        "plus": upper_log[i] - lower_log[i],
-    }
-    for i, name in enumerate(config["names"])
+        name: {
+            "median": median_log[i],
+            "minus": median_log[i] - lower_log[i],
+            "plus": upper_log[i] - lower_log[i],
+        }
+        for i, name in enumerate(config["names"])
     }
 
     results = {
